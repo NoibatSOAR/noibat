@@ -1,0 +1,72 @@
+# Personal project notes (design, network, scenarios). Never commit.
+local/
+
+# Secrets and real connection settings
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.ovpn
+config.local.*
+
+# Packet captures, memory and disk evidence
+*.pcap
+*.pcapng
+*.cap
+*.mem
+*.lime
+*.raw
+*.dmp
+*.E01
+*.e01
+
+# Archives
+*.zip
+*.7z
+*.rar
+*.tar
+*.tar.gz
+*.tgz
+*.tar.bz2
+*.tar.xz
+*.gz
+
+# Virtual machines and disk images
+*.vmdk
+*.ova
+*.ovf
+*.qcow2
+*.vdi
+*.vhd
+*.vhdx
+*.vmem
+
+# Personal AI tool files
+.claude/
+.codex/
+.cursor/
+.gemini/
+.aider*
+CLAUDE.local.md
+AGENTS.override.md
+/.github/copilot/settings.local.json
+
+# Personal editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Run output, virtual environments and caches
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+# Synthetic logs (*.log.txt) are not matched by this pattern.
+*.log
+dist/
+build/
+.pytest_cache/
+.ruff_cache/

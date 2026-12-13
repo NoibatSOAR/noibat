@@ -1,0 +1,29 @@
+# Text files and Windows batch files
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.webp binary
+*.pdf binary
+*.zip binary
+*.7z binary
+*.rar binary
+*.tar binary
+*.gz binary
+*.pcap binary
+*.pcapng binary
+*.cap binary
+*.mem binary
+*.lime binary
+*.raw binary
+*.E01 binary
+*.e01 binary
+
+# Keep original bytes
+raw/** -text
