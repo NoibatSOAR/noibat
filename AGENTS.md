@@ -8,6 +8,8 @@ Your job in this repository is Git and GitHub work: branches, commits, pushes, P
 - Top-level folders are `engine/`, `web/`, `messenger/` and `rules/`. Each folder's README says what belongs there.
 - `local/` holds each person's private project material and is ignored by Git. Read it only when the task needs project context, such as writing code; routine Git work does not. Never copy its contents into tracked files, commit messages, PRs or logs.
 - Create your own working files (plans, notes, scratch scripts, temporary tests) in `local/`.
+- Personal or progress documents also go in `local/`, even when the user asks you to write them: work logs, daily reports, progress summaries and personal notes. Team progress is tracked outside this repository.
+- Do not add new files at the repository root unless the user says the team agreed to it.
 - If you find personal AI tool files that `.gitignore` does not cover, move them to `local/` only if the tool still works from there. Otherwise add the pattern to `.git/info/exclude` and suggest a `.gitignore` PR if teammates will need it. Apply this only to untracked personal files; ask before moving or changing tracked files.
 - Never run cleanup that can delete ignored files, including `git clean` with `-x` or `-X`; it would delete `local/`.
 
@@ -21,7 +23,8 @@ Your job in this repository is Git and GitHub work: branches, commits, pushes, P
 - Do not fix, remove, sanitize or widen it, including as "cleanup" or "hardening" during other work, unless the user says the team decided to change it.
 - During Git work (commit, push, PR) do not change file contents. If something must change, say what and ask first.
 - If you cannot tell whether something is intentional, leave it and tell the user.
-- When the user adds deliberately vulnerable code, suggest marking it with an `intentional-vuln:` comment.
+- When you write deliberately vulnerable code at the user's request, add an `intentional-vuln:` comment to it. When the user adds such code themselves, suggest the comment.
+- Keep the comment short and general. Do not copy scenario names, steps or other details from `local/` into it.
 
 ## 4. Never put in this public repository
 - Real public or private IPs, internal hostnames, real domains, VPN peer addresses, admin URLs, AWS account IDs or ARNs.
