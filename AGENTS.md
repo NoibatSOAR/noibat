@@ -42,7 +42,9 @@ Your job in this repository is Git and GitHub work: branches, commits, pushes, P
 - Never push to `main`, force-push, or bypass protection rules.
 
 ## 6. Uploading work
-When the user says "올려 줘" (or similar):
+Start this procedure only when the user explicitly asks to commit, push or open a PR, for example "커밋해 줘", "PR 열어 줘" or "깃허브에 올려 줘". Each of these runs the whole procedure below, which ends with a push and a PR.
+- Requests to write, summarize, organize or record something, such as "정리해 줘", "기록해 줘" or "남겨 줘", only create or edit files. Never commit, push or open a PR because of them. Put personal or progress documents in `local/`.
+- If it is unclear whether the user wants the work committed or sent to GitHub, ask. Do not guess.
 - Run `git fetch origin`. Check the current branch, uncommitted and untracked files, commits only on local `main`, and how far behind `origin/main` the work is. If the branch already has a PR, check its state with `gh pr view`. Summarize the state.
 - Uncommitted changes on `main`: move them to a new branch with `git switch -c`.
 - Commits on local `main`: move them to a new branch. Ask before resetting local `main` to `origin/main`.
@@ -50,9 +52,10 @@ When the user says "올려 줘" (or similar):
 - For large changes or imported code, review with `git diff --stat` and the file list; open full diffs only where needed.
 - Check the staged changes and every outgoing commit against section 4, and look for unexpected deletions, renames and large or binary files.
 - Before committing, show one draft: branch name, commit message, PR title, PR body (the filled template), the files included and left out, whether the change is normal or important and why, and that a normal PR merges as soon as the check passes. Use the user's wording as given.
+- Only the user's reply to that draft counts as confirmation; the request that started this procedure does not. Without a reply, stop and do not commit.
 - After the user confirms, commit the approved changes locally. Fetch again and, if behind, merge `origin/main` into the clean work branch. If the merge changes the approved result, show the revised draft and get confirmation again before pushing.
 - On a merge conflict, stop and explain both sides by file. The user may resolve it, ask your opinion, or ask you to resolve it. Never choose a side on your own. After resolving, show the result and the revised draft, and get confirmation again before pushing.
-- Push only the work branch. Update its existing open PR or create one if needed. Never push without the user's confirmation. Without `gh`, give the user the PR link and body text.
+- Push only the work branch. Update its existing open PR or create one if needed. Do not open draft PRs. Never push without the user's confirmation. Without `gh`, give the user the PR link and body text.
 
 ## 7. Review and merge
 - Normal changes: docs, UI, features and bug fixes inside one folder, rule tuning that keeps rule IDs.
