@@ -1,0 +1,126 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Noibat 메신저</title>
+<link rel="stylesheet" href="/app.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+
+<svg class="sprite" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-hash" viewBox="0 0 24 24"><path d="M9.5 3.5 7.5 20.5M16.5 3.5l-2 17M4.5 8.5h16M3.5 15.5h16"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 4.5 6v5.5c0 4.6 3.2 7.9 7.5 9.5 4.3-1.6 7.5-4.9 7.5-9.5V6z"/><path d="m9 12 2 2 4-4"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-send" viewBox="0 0 24 24"><path d="M4.5 11.5 20 4l-5.5 16-3-6.5z"/><path d="m11.5 13.5 3.5-4"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5"/><path d="M16 4.7a3.5 3.5 0 0 1 0 6.6M18.2 14.9c1.9.8 3 2.5 3.3 5.1"/></symbol>
+  <symbol id="i-user-plus" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20c.6-3.4 3.2-5.5 6.5-5.5s5.9 2.1 6.5 5.5M19 8v6M16 11h6"/></symbol>
+  <symbol id="i-exit" viewBox="0 0 24 24"><path d="M14 4h5v16h-5M9.5 8 5.5 12l4 4M5.5 12H15"/></symbol>
+  <symbol id="i-admin" viewBox="0 0 24 24"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M10 4H5v16h5M14.5 8l4 4-4 4M18.5 12H9"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2.5 4.5 13.5h6.5l-1 8 8.5-11h-6.5z"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></symbol>
+</svg>
+
+<section id="auth" hidden>
+  <div class="auth-card">
+    <div class="brand"><span class="logo">N</span><span>Noibat</span></div>
+    <h1 id="auth-title">팀 메신저 로그인</h1>
+    <p id="auth-sub" class="muted">아이디와 비밀번호를 입력해 주세요.</p>
+    <div class="seg" role="tablist" aria-label="로그인 또는 회원가입">
+      <button type="button" data-tab="login" class="on" role="tab" aria-selected="true">로그인</button>
+      <button type="button" data-tab="signup" role="tab" aria-selected="false">회원가입</button>
+    </div>
+    <form id="login-form" class="form">
+      <label>아이디<input id="login-username" name="username" autocomplete="username" required></label>
+      <label>비밀번호<input id="login-password" name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary wide">로그인</button>
+    </form>
+    <form id="signup-form" class="form" hidden>
+      <label>아이디<input id="signup-username" name="username" autocomplete="username" pattern="[a-z0-9_]{3,32}" required>
+        <small>영문 소문자, 숫자, 밑줄(_)로 3~32자</small></label>
+      <label>이름<input id="signup-display" name="display_name" maxlength="64" required>
+        <small>대화에서 다른 사람에게 표시되는 이름입니다</small></label>
+      <label>비밀번호<input id="signup-password" name="password" type="password" autocomplete="new-password" minlength="8" required>
+        <small>8자 이상</small></label>
+      <button type="submit" class="primary wide">가입 신청</button>
+      <p class="muted small">가장 먼저 가입한 사람이 소유자가 되며, 이후 가입자는 관리자의 승인을 받아야 합니다.</p>
+    </form>
+    <p id="auth-msg" class="note" role="status"></p>
+  </div>
+</section>
+
+<section id="main" hidden>
+  <nav id="side" aria-label="채팅방 목록">
+    <div class="ws">
+      <span class="logo">N</span>
+      <div class="ws-text"><b>Noibat</b><span id="conn-text">연결됨</span></div>
+    </div>
+    <div class="side-scroll">
+      <div class="sec"><span>채팅방</span>
+        <button type="button" id="new-room-btn" class="icon-btn" title="채팅방 만들기" aria-label="채팅방 만들기"><svg class="ic"><use href="#i-plus"/></svg></button>
+      </div>
+      <ul id="room-list" class="nav"></ul>
+      <div class="sec"><span>1:1 대화</span></div>
+      <ul id="dm-list" class="nav"></ul>
+    </div>
+    <div class="me-bar">
+      <span id="me-avatar"></span>
+      <div class="me-text"><b id="me-name"></b><span id="me-role"></span></div>
+      <button type="button" id="admin-btn" class="icon-btn" title="계정 관리" aria-label="계정 관리" hidden>
+        <svg class="ic"><use href="#i-admin"/></svg><span id="pending-badge" class="dot-badge" hidden></span></button>
+      <button type="button" id="logout-btn" class="icon-btn" title="로그아웃" aria-label="로그아웃"><svg class="ic"><use href="#i-logout"/></svg></button>
+    </div>
+  </nav>
+  <div id="scrim" hidden></div>
+
+  <main id="room">
+    <header id="room-head">
+      <button type="button" id="menu-btn" class="icon-btn only-mobile" aria-label="채팅방 목록 열기"><svg class="ic"><use href="#i-menu"/></svg></button>
+      <div class="room-id">
+        <h2 id="room-title">채팅방을 선택해 주세요</h2>
+        <p id="room-sub"></p>
+      </div>
+      <div id="room-actions" class="room-actions" hidden>
+        <button type="button" id="members-btn" class="chip" title="구성원 보기" aria-pressed="false"><svg class="ic"><use href="#i-users"/></svg><span id="members-count"></span></button>
+        <button type="button" id="invite-btn" class="icon-btn" title="팀원 초대" aria-label="팀원 초대" hidden><svg class="ic"><use href="#i-user-plus"/></svg></button>
+        <button type="button" id="leave-btn" class="icon-btn" title="채팅방 나가기" aria-label="채팅방 나가기" hidden><svg class="ic"><use href="#i-exit"/></svg></button>
+      </div>
+    </header>
+    <div id="conn-banner" role="status" hidden>서버와 연결이 끊어졌습니다. 다시 연결하고 있습니다…</div>
+    <div class="room-body">
+      <div class="timeline">
+        <div id="messages" class="msgs"></div>
+        <form id="send-form" class="composer" hidden>
+          <div class="box">
+            <textarea id="composer-input" name="body" rows="1" maxlength="4000" placeholder="메시지를 입력하세요" aria-label="메시지 입력"></textarea>
+            <button type="submit" id="send-btn" class="send" title="전송" aria-label="전송" disabled><svg class="ic"><use href="#i-send"/></svg></button>
+          </div>
+          <p class="hint"><b>Enter</b> 전송 · <b>Shift + Enter</b> 줄바꿈</p>
+        </form>
+      </div>
+      <aside id="members-panel" aria-label="구성원" hidden>
+        <div class="panel-head"><b>구성원</b>
+          <button type="button" id="members-close" class="icon-btn" aria-label="구성원 목록 닫기"><svg class="ic"><use href="#i-x"/></svg></button></div>
+        <ul id="member-list"></ul>
+      </aside>
+    </div>
+  </main>
+</section>
+
+<div id="modal-root" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-head"><h3 id="modal-title"></h3>
+      <button type="button" id="modal-x" class="icon-btn" aria-label="닫기"><svg class="ic"><use href="#i-x"/></svg></button></div>
+    <div id="modal-body"></div>
+    <div id="modal-actions"></div>
+  </div>
+</div>
+<div id="toasts" aria-live="polite"></div>
+
+</body>
+</html>
