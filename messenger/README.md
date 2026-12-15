@@ -29,3 +29,20 @@
 | `MSG_DB_PASSWORD_FILE` | `/etc/noibat-messenger/db-password` | DB 비밀번호가 든 파일 |
 | `MSG_SOCKET_LOG` | `logs/socket.log` | 소켓 로그 파일 |
 | `MSG_SESSION_HOURS` | `12` | 로그인 유지 시간 |
+| `MSG_HISTORY_MAX` | `20` | 방 기록 요청 한 번에 내주는 대화 수의 상한 |
+| `MSG_HISTORY_WAIT_SECONDS` | `30` | 속하지 않은 방의 기록을 내준 뒤 다음 요청을 거절하는 시간(초). `0`이면 끔 |
+
+## 방 기록 요청
+
+- 방 기록(`history`)은 요청 한 번에 `MSG_HISTORY_MAX`건까지만 나갑니다. `limit`을 더 크게 적어도, 적지 않아도 같습니다. 앞의 대화는 `before`로 이어서 받습니다.
+- 자기가 속하지 않은 방의 기록을 받아 가면, 그 뒤 `MSG_HISTORY_WAIT_SECONDS`초 동안 같은 계정과 같은 주소의 "속하지 않은 방" 기록 요청은 `history_wait`로 거절됩니다. 자기가 들어가 있는 방을 보는 요청은 걸리지 않습니다. 대기 시간은 서버 메모리에만 있어 서버를 다시 켜면 풀립니다.
+- 속하지 않은 방의 기록 요청은 소켓 로그에 `history_not_member`로 남습니다.
+
+| 칸 | 뜻 |
+| --- | --- |
+| `room` | 요청한 방 |
+| `allowed` | 기록을 내줬으면 `true` |
+| `before` | 어느 메시지 번호보다 앞을 요청했는지. 가장 최근부터면 `null` |
+| `limit` | 요청이 적은 건수. 적지 않았으면 `null` |
+| `returned` | 실제로 내준 대화 수. 거절이면 `0` |
+| `reason` | 거절일 때만. `protected`(구성원만 보는 방) 또는 `wait`(대기 시간) |
