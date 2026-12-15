@@ -311,7 +311,8 @@ async function openRoom(code) {
   $("#send-form").hidden = false;
   $("#messages").replaceChildren();
   try {
-    const data = await call("history", { room: code, limit: 50 });
+    // 건수는 적지 않는다. 한 번에 몇 건을 줄지는 서버가 정한다(MSG_HISTORY_MAX)
+    const data = await call("history", { room: code });
     if (state.current !== code) return;
     state.msgs = data.messages;
     state.hasMore = data.has_more;
@@ -325,7 +326,7 @@ async function loadOlder() {
   if (!state.current || !state.msgs.length) return;
   const code = state.current;
   try {
-    const data = await call("history", { room: code, before: state.msgs[0].id, limit: 50 });
+    const data = await call("history", { room: code, before: state.msgs[0].id });
     if (state.current !== code) return;
     state.msgs = data.messages.concat(state.msgs);
     state.hasMore = data.has_more;

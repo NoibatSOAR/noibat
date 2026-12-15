@@ -7,6 +7,8 @@
 
 요청은 {type, id, ...}, 응답은 {re, ok, data | error, message} 형식의 JSON이다.
 의도된 취약점은 `intentional-vuln:` 주석이 붙은 곳뿐이다.
+방 기록(history)은 요청 한 번에 HISTORY_MAX건까지만 나가고, 속하지 않은 방의 기록을 받아 간
+계정과 주소는 HISTORY_WAIT초 동안 같은 요청이 거절된다(op_history).
 """
 
 from __future__ import annotations
@@ -50,6 +52,11 @@ MAX_BODY = 4000
 SESSION_SECONDS = int(os.environ.get("MSG_SESSION_HOURS", "12")) * 3600
 AUTH_OPS = {"signup", "login", "resume", "logout", "ping"}
 ADMIN_ROLES = {"owner", "admin"}
+# 방 기록 요청 한 번에 내주는 대화 수의 상한, 그리고 속하지 않은 방의 기록을 내준 뒤 같은 계정·주소의
+# 다음 요청을 거절하는 시간(초, 0이면 끔).
+HISTORY_MAX = int(os.environ.get("MSG_HISTORY_MAX", "20"))
+HISTORY_WAIT = float(os.environ.get("MSG_HISTORY_WAIT_SECONDS", "30"))
+MAX_ID = 2 ** 63 - 1
 
 
 class AppError(Exception):
@@ -80,9 +87,13 @@ def clean_text(value, field: str, max_len: int) -> str:
 
 
 class Messenger:
-    def __init__(self, store: Store, socket_log: SocketLog):
+    def __init__(self, store: Store, socket_log: SocketLog,
+                 history_max: int = HISTORY_MAX, history_wait: float = HISTORY_WAIT):
         self.store = store
         self.slog = socket_log
+        self.history_max = max(1, history_max)
+        self.history_wait = max(0.0, history_wait)
+        self.history_hold: dict[tuple[str, str], float] = {}  # (종류, 계정 또는 주소) -> 풀리는 시각
         self.conns: dict[str, Conn] = {}
         self.sessions: dict[str, tuple[str, float]] = {}  # token -> (username, 만료 시각)
         self._ids = itertools.count(1)
@@ -360,25 +371,59 @@ class Messenger:
                  for u in await self.store.list_users() if admin or u.status == "active"]
         return {"users": users}
 
+    def history_keys(self, conn: Conn, user) -> list[tuple[str, str]]:
+        """대기 시간을 거는 단위. 주소는 늘, 로그인했으면 계정도.
+        주소에도 거는 이유: 연결을 새로 열거나 로그아웃해서 대기 시간을 피하지 못하게."""
+        keys = [("ip", conn.ip)]
+        if user is not None:
+            keys.append(("user", user.username))
+        return keys
+
+    def history_held(self, keys) -> bool:
+        now = time.monotonic()
+        for key in [k for k, until in self.history_hold.items() if until <= now]:
+            del self.history_hold[key]
+        return any(k in self.history_hold for k in keys)
+
     async def op_history(self, conn, msg):
         room = await self.need_room(msg)
         user = await self.current_user(conn)
         member = user is not None and await self.store.is_member(room.room_code, user.username)
+        before = msg.get("before")
+        before = before if type(before) is int and 0 < before <= MAX_ID else None
+        asked = msg.get("limit")
+        asked = asked if type(asked) is int and 1 <= asked <= MAX_ID else None
+        # 요청 한 번에 history_max건까지. 더 큰 값을 적어도, 안 적어도 history_max건.
+        limit = min(asked, self.history_max) if asked else self.history_max
+        # 소켓 로그에 남기는 요청 내용: 어디서부터(before, 없으면 가장 최근), 몇 건을 달라고 했는지(limit)
+        asked_log = {"before": before, "limit": asked}
+        keys = self.history_keys(conn, user)
         if not member:
             if not self.is_open_room(room):
                 # 관제 방과 1:1 방은 구성원에게만 기록을 준다(의도된 취약점 아님)
-                self.slog.write("history_not_member", conn, room=room.room_code, allowed=False)
+                self.slog.write("history_not_member", conn, room=room.room_code, allowed=False,
+                                reason="protected", **asked_log, returned=0)
                 raise AppError("forbidden", "이 방의 구성원만 볼 수 있습니다.")
+            if self.history_held(keys):
+                # 대기 시간: 속하지 않은 방의 기록을 받아 간 계정·주소는 history_wait초 동안 다시 받지 못한다.
+                # 구성원 확인을 넣은 것이 아니다. 시간이 지나면 다시 내준다. 자기 방을 보는 요청은 걸리지 않는다.
+                self.slog.write("history_not_member", conn, room=room.room_code, allowed=False,
+                                reason="wait", **asked_log, returned=0)
+                raise AppError("history_wait", "기록 요청이 잠시 제한되었습니다. 잠시 후 다시 시도해 주세요.")
+            if self.history_wait > 0:
+                # 확인과 등록 사이에 await가 없어야 한다. 있으면 동시에 보낸 요청 여러 개가 함께 통과한다.
+                until = time.monotonic() + self.history_wait
+                for key in keys:
+                    self.history_hold[key] = until
             # intentional-vuln: 구성원이 아닌 요청자에게 방 기록 제공(CWE-862). 고치지 말 것.
             # 구성원인지, 로그인했는지 따지지 않고 기록을 주고 소켓 로그만 남긴다.
-            self.slog.write("history_not_member", conn, room=room.room_code, allowed=True)
-        before = msg.get("before")
-        before = before if isinstance(before, int) and before > 0 else None
-        limit = msg.get("limit")
-        limit = limit if isinstance(limit, int) and 1 <= limit <= 200 else 50
         rows = await self.store.history(room.room_code, before, limit + 1)
-        return {"room": room.room_code, "has_more": len(rows) > limit,
-                "messages": [self.message_json(m) for m in rows[-limit:]]}
+        messages = [self.message_json(m) for m in rows[-limit:]]
+        if not member:
+            # returned는 실제로 내준 대화 수
+            self.slog.write("history_not_member", conn, room=room.room_code, allowed=True,
+                            **asked_log, returned=len(messages))
+        return {"room": room.room_code, "has_more": len(rows) > limit, "messages": messages}
 
     # ------------------------------------------------------------- 메시지
     async def op_send(self, conn, msg):
@@ -559,10 +604,15 @@ async def main() -> None:
     parser.add_argument("--port", type=int, default=int(os.environ.get("MSG_PORT", "8080")))
     parser.add_argument("--store", default=os.environ.get("MSG_STORE", "memory"))
     parser.add_argument("--socket-log", default=os.environ.get("MSG_SOCKET_LOG", str(BASE / "logs" / "socket.log")))
+    parser.add_argument("--history-max", type=int, default=HISTORY_MAX,
+                        help="방 기록 요청 한 번에 내주는 대화 수의 상한 (MSG_HISTORY_MAX)")
+    parser.add_argument("--history-wait", type=float, default=HISTORY_WAIT,
+                        help="속하지 않은 방의 기록을 내준 뒤 다음 요청을 거절하는 초, 0이면 끔 (MSG_HISTORY_WAIT_SECONDS)")
     args = parser.parse_args()
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 
-    app = Messenger(make_store(args.store), SocketLog(args.socket_log))
+    app = Messenger(make_store(args.store), SocketLog(args.socket_log),
+                    history_max=args.history_max, history_wait=args.history_wait)
     try:
         await app.start()
     except StoreError as e:
@@ -572,6 +622,8 @@ async def main() -> None:
                      max_size=64 * 1024, max_queue=32) as server:
         log.info("메신저 서버 시작: http://%s:%d/ (저장소 %s, 소켓 로그 %s)",
                  args.host, args.port, args.store, args.socket_log)
+        log.info("방 기록: 요청당 최대 %d건, 속하지 않은 방 요청 뒤 대기 %g초",
+                 app.history_max, app.history_wait)
         await server.serve_forever()
 
 
