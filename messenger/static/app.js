@@ -69,18 +69,41 @@ function connect() {
     ws.onerror = () => reject(new Error("서버에 연결할 수 없습니다. 잠시 후 다시 시도해 주세요."));
     ws.onmessage = (ev) => onFrame(JSON.parse(ev.data));
     ws.onclose = () => {
+      if (ws !== state.ws) return;  // 이미 새 소켓으로 바뀐 옛 소켓
       for (const { fail } of state.waiting.values()) fail({ error: "closed", message: "서버와 연결이 끊어졌습니다." });
       state.waiting.clear();
       if (state.me && !state.kicked) {
         setConn(false);
-        setTimeout(reconnect, 2000);
+        scheduleReconnect(2000);
       }
     };
   });
 }
 
+// 다시 연결은 한 번에 하나만 예약한다(onclose와 실패 처리가 겹쳐 시도가 불어나지 않게).
+let reconnectTimer = null;
+function scheduleReconnect(ms) {
+  if (reconnectTimer) return;
+  reconnectTimer = setTimeout(() => { reconnectTimer = null; reconnect(); }, ms);
+}
+
 async function reconnect() {
-  try { await connect(); await resume(); } catch { setTimeout(reconnect, 3000); }
+  if (!state.me || state.kicked) return;
+  try {
+    await connect();
+  } catch {
+    scheduleReconnect(3000);  // 서버에 닿지 않음: 잠시 뒤 다시
+    return;
+  }
+  try {
+    await resume();
+  } catch (e) {
+    if (e && e.error === "closed") { scheduleReconnect(3000); return; }  // 그새 다시 끊김
+    // 서버가 다시 켜져 세션이 없어졌거나(bad_token) 계정이 정지됨: 다시 시도해도 같은 답이므로
+    // 같은 토큰으로 계속 붙지 않고 로그인 화면으로 돌아간다. 소켓은 로그인에 그대로 쓴다.
+    setConn(true);
+    logoutLocal("로그인이 만료되었습니다. 다시 로그인해 주세요.");
+  }
 }
 
 function setConn(ok) {
