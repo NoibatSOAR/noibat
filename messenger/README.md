@@ -15,10 +15,12 @@
 | `static/` | 웹 화면과 글꼴 |
 | `db/` | 메신저 DB 스키마와 확인 SQL |
 | `requirements.txt` | 파이썬 패키지(Python 3.12 기준) |
+| `deploy/noibat-messenger.service` | systemd 단위. 서버마다 다른 값은 담지 않음 |
+| `deploy/config.example.env` | 서비스 설정 파일 예시 |
 
 ## 설정
 
-환경 변수로 정합니다.
+환경 변수로 정합니다. 서비스로 돌릴 때는 `/etc/noibat-messenger/messenger.env`에 적습니다(아래 "서비스로 실행").
 
 | 이름 | 기본값 | 뜻 |
 | --- | --- | --- |
@@ -46,3 +48,33 @@
 | `limit` | 요청이 적은 건수. 적지 않았으면 `null` |
 | `returned` | 실제로 내준 대화 수. 거절이면 `0` |
 | `reason` | 거절일 때만. `protected`(구성원만 보는 방) 또는 `wait`(대기 시간) |
+
+## 서비스로 실행
+
+Ubuntu 24.04, Python 3.12 기준입니다. 서비스 계정 `noibat-msg`로 `/opt/noibat-messenger`에서 돌고, 쓰기는 `/var/log/noibat-messenger`에만 합니다.
+
+```bash
+sudo useradd --system --home-dir /opt/noibat-messenger --shell /usr/sbin/nologin noibat-msg
+sudo mkdir -p /opt/noibat-messenger /var/log/noibat-messenger
+sudo cp -r messenger/. /opt/noibat-messenger/
+sudo python3 -m venv /opt/noibat-messenger/.venv
+sudo /opt/noibat-messenger/.venv/bin/pip install -r /opt/noibat-messenger/requirements.txt
+sudo chown -R root:root /opt/noibat-messenger
+sudo chown noibat-msg:noibat-msg /var/log/noibat-messenger && sudo chmod 750 /var/log/noibat-messenger
+
+# 설정 파일: 예시를 복사해 DB 주소 등을 고친다
+sudo install -d -m 750 -o root -g noibat-msg /etc/noibat-messenger
+sudo install -m 640 -o root -g noibat-msg /opt/noibat-messenger/deploy/config.example.env /etc/noibat-messenger/messenger.env
+sudoedit /etc/noibat-messenger/messenger.env
+```
+
+DB 비밀번호는 설정 파일이 아니라 `MSG_DB_PASSWORD_FILE`(기본 `/etc/noibat-messenger/db-password`)에 둡니다. 소유자 `root:noibat-msg`, 권한 `640`으로 만들고, 명령줄 기록에 남지 않게 숨김 입력으로 넣습니다.
+
+```bash
+sudo cp /opt/noibat-messenger/deploy/noibat-messenger.service /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now noibat-messenger
+sudo journalctl -u noibat-messenger -n 20 --no-pager
+```
+
+로그에 `메신저 서버 시작`과 `방 기록: 요청당 최대 …건`이 보이면 됩니다. 설정 값을 바꾼 뒤에는 `sudo systemctl restart noibat-messenger`만 하면 됩니다(단위 파일을 고쳤을 때만 `daemon-reload`). 실제 주소를 채운 설정 파일은 저장소에 올리지 않습니다.
