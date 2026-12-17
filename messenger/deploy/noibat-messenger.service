@@ -12,6 +12,9 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=PYTHONUNBUFFERED=1
 # 서버마다 다른 값(DB 주소, 방 기록 상한 등)은 이 파일에 둔다. 형식은 config.example.env를 따른다.
 EnvironmentFile=/etc/noibat-messenger/messenger.env
+# 엔진 전용 통로의 토큰(MSG_ENGINE_TOKEN)만 든 파일. 600 root:root라 서비스 계정은 읽지 못하고 systemd가
+# 읽어서 넘겨준다. 앞의 -는 파일이 없어도 서비스를 띄운다는 뜻이다(그때는 통로를 열지 않는다).
+EnvironmentFile=-/etc/noibat-messenger/engine.env
 ExecStart=/opt/noibat-messenger/.venv/bin/python /opt/noibat-messenger/server.py
 Restart=on-failure
 RestartSec=3
