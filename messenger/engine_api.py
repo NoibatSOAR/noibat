@@ -20,7 +20,9 @@ Transfer-Encoding(chunked), Expect, Upgrade, 압축 본문, 헤더 줄 접기는
   POST /engine/alert  {"alert_id","body"} → {"message_id","duplicate"}
       관제 방에 알림 한 줄. 방(soc), 종류(alert), 보낸 사람 표시는 서버가 정한다.
       같은 alert_id로 같은 글이 다시 오면 저장하지 않고 앞의 번호와 duplicate:true를 준다.
-조회, 정지·복구는 아직 없다(404).
+  GET /engine/users/<계정> → {"status","role","session_count"}
+      계정 하나의 상태(pending, active, disabled), 역할, 유효한 로그인 수. 읽기만 한다.
+정지·복구는 아직 없다(404).
 """
 
 import asyncio
@@ -55,6 +57,8 @@ _TARGET = re.compile(r"/[!-~]*")
 _LENGTH = re.compile(r"[0-9]{1,9}")
 _TOKEN_CHARS = r"[A-Za-z0-9._~+/=-]"
 _ALERT_ID = re.compile(r"[a-z0-9-]{1,64}")
+_USER_PATH = re.compile(r"/engine/users/([^/?#]*)")
+_USERNAME = re.compile(r"[a-z0-9_]{3,32}")          # server.py의 USERNAME_RE와 같다
 _BEARER = re.compile(rf"[Bb][Ee][Aa][Rr][Ee][Rr] ({_TOKEN_CHARS}{{1,512}})")
 _ONCE = {"host", "authorization", "content-length", "content-type"}                 # 두 번 오면 거절
 _REFUSED = {"transfer-encoding", "expect", "upgrade", "content-encoding"}           # 오면 거절
@@ -314,7 +318,32 @@ class EngineApi:
             if req.method != "POST":
                 raise Reject(405, "method_not_allowed", {"Allow": "POST"})
             return await self._op_alert(body, call)
+        m = _USER_PATH.fullmatch(req.target)
+        if m is not None:
+            call.op = "get_user"
+            if req.method != "GET":
+                raise Reject(405, "method_not_allowed", {"Allow": "GET"})
+            return await self._op_get_user(m.group(1), call)
         raise Reject(404, "not_found")
+
+    async def _store(self, awaitable):
+        """메신저(저장소)를 부른다. DB에 닿지 않으면 503, 그 밖의 저장 오류는 500이 된다."""
+        try:
+            return await awaitable
+        except StoreError as e:
+            if e.code == "db_unavailable":
+                raise Reject(503, "db_unavailable") from None
+            raise
+
+    # ------------------------------------------------------------- 계정 조회
+    async def _op_get_user(self, name: str, call: _Call) -> tuple[int, dict]:
+        if not _USERNAME.fullmatch(name):
+            raise Reject(404, "user_not_found")        # 계정 이름이 될 수 없는 글자. 기록에도 적지 않는다
+        call.target = name
+        info = await self._store(self.app.user_summary(name))
+        if info is None:
+            raise Reject(404, "user_not_found")
+        return 200, {"status": info["status"], "role": info["role"], "session_count": info["session_count"]}
 
     # ------------------------------------------------------------- 알림
     async def _op_alert(self, body: bytes, call: _Call) -> tuple[int, dict]:
@@ -328,12 +357,7 @@ class EngineApi:
                     raise Reject(409, "alert_id_conflict")
                 call.outcome.update(message_id=seen[1], duplicate=True)
                 return 200, {"message_id": seen[1], "duplicate": True}
-            try:
-                m = await self.app.save_alert(text)
-            except StoreError as e:
-                if e.code == "db_unavailable":
-                    raise Reject(503, "db_unavailable") from None
-                raise
+            m = await self._store(self.app.save_alert(text))
             self._alerts[alert_id] = (digest, m.message_id)
             while len(self._alerts) > self.alert_remember:
                 self._alerts.popitem(last=False)

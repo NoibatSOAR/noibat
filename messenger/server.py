@@ -474,6 +474,19 @@ class Messenger:
         last = await self.store.mark_read(room.room_code, user.username, mid)
         return {"room": room.room_code, "last_read": last}
 
+    # 엔진 통로의 계정 조회. 읽기만 하고 아무것도 바꾸지 않는다.
+    def session_count(self, username: str) -> int:
+        """그 계정의 유효한(만료되지 않은) 로그인 토큰 수. 열린 연결 수와는 다르다:
+        한 토큰으로 창을 여러 개 열어도 하나로 세고, 두 번 로그인하면 둘로 센다."""
+        now = time.time()
+        return sum(1 for name, expires in self.sessions.values() if name == username and expires >= now)
+
+    async def user_summary(self, username: str) -> dict | None:
+        user = await self.store.get_user(username)
+        if user is None:
+            return None
+        return {"status": user.status, "role": user.role, "session_count": self.session_count(user.username)}
+
     # 대응 엔진 알림을 관제 방에 쓰는 자리. 엔진 전용 통로(engine_api.py)가 부른다. 소켓으로는 알림을 쓸 수 없다.
     # 저장과 실시간 전달을 나눈 것은 엔진 통로가 그 사이에 "이미 받은 알림"으로
     # 등록하기 위해서다(전달이 실패해도 같은 알림을 또 저장하지 않게).
