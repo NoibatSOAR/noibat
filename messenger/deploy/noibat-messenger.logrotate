@@ -1,0 +1,15 @@
+# Noibat 메신저 소켓 로그. /etc/logrotate.d/noibat-messenger 로 둔다(644 root:root).
+# 주마다 넘기지 않는다. 파일이 50MB를 넘었을 때만 socket.log.1로 넘기고 새 socket.log를 시작한다.
+# 평소 양으로는 거의 돌지 않는다. 요청이 몰려 로그가 디스크를 채우는 것을 막는 안전판이다.
+# 검사는 하루 한 번(logrotate.timer)이라 그 사이에 50MB를 넘는 것까지는 막지 못한다.
+# 메신저는 줄을 쓸 때마다 파일을 새로 열므로 넘긴 뒤에 서비스에 신호를 보낼 필요가 없다.
+/var/log/noibat-messenger/socket.log {
+    size 50M
+    rotate 4
+    nocompress
+    missingok
+    notifempty
+    nocopytruncate
+    su noibat-msg noibat-msg
+    create 0640 noibat-msg noibat-msg
+}
