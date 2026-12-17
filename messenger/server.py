@@ -456,6 +456,10 @@ class Messenger:
 
         m = await self.store.add_message(room.room_code, user.username if user else None,
                                          stored_sender, body, "chat")
+        # 저장이 끝난 메시지 한 건에 한 줄. 원문은 적지 않고 번호로 DB messages와 대조한다.
+        # user는 화면에 표시되는 보낸 사람이 아니라 실제 세션 계정이다(인증 없는 연결이면 null).
+        self.slog.write("message_sent", conn, user=m.actor_username, room=m.room_code,
+                        message_id=m.message_id, kind=m.kind, body_chars=len(m.body))
         out = self.message_json(m)
         await self.broadcast(room.room_code, {"type": "message", "message": out})
         return {"message": out}
