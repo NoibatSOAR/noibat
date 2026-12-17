@@ -30,6 +30,7 @@ from websockets.datastructures import Headers
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 
+import engine_api
 from passwords import DUMMY_HASH, hash_password, verify_password
 from socketlog import SocketLog
 from store import GENERAL, SOC, MemoryStore, Store, StoreError
@@ -473,13 +474,19 @@ class Messenger:
         last = await self.store.mark_read(room.room_code, user.username, mid)
         return {"room": room.room_code, "last_read": last}
 
-    # 대응 엔진 알림을 관제 방에 쓰는 자리. 알림 수신 주소는 아직 만들지 않아서 부르는 곳이 없다.
-    # 소켓으로는 알림을 쓸 수 없다.
+    # 대응 엔진 알림을 관제 방에 쓰는 자리. 엔진 전용 통로(engine_api.py)가 부른다. 소켓으로는 알림을 쓸 수 없다.
+    # 저장과 실시간 전달을 나눈 것은 엔진 통로가 그 사이에 "이미 받은 알림"으로
+    # 등록하기 위해서다(전달이 실패해도 같은 알림을 또 저장하지 않게).
+    async def save_alert(self, body: str):
+        return await self.store.add_message(SOC, None, None, body, "alert")
+
+    async def announce_alert(self, m) -> None:
+        await self.broadcast(SOC, {"type": "message", "message": self.message_json(m)})
+
     async def post_alert(self, body: str) -> dict:
-        m = await self.store.add_message(SOC, None, None, body, "alert")
-        out = self.message_json(m)
-        await self.broadcast(SOC, {"type": "message", "message": out})
-        return out
+        m = await self.save_alert(body)
+        await self.announce_alert(m)
+        return self.message_json(m)
 
     # ------------------------------------------------------------- 방
     async def op_room_create(self, conn, msg):
@@ -628,7 +635,13 @@ async def main() -> None:
                  args.host, args.port, args.store, args.socket_log)
         log.info("방 기록: 요청당 최대 %d건, 속하지 않은 방 요청 뒤 대기 %g초",
                  app.history_max, app.history_wait)
-        await server.serve_forever()
+        # 엔진 전용 통로. 채팅과 다른 포트이고, 설정이 없거나 열지 못해도 채팅은 그대로 돈다.
+        engine = await engine_api.start_from_env(app, app.slog)
+        try:
+            await server.serve_forever()
+        finally:
+            if engine is not None:
+                engine.close()
 
 
 if __name__ == "__main__":
