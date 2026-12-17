@@ -11,7 +11,14 @@ Transfer-Encoding(chunked), Expect, Upgrade, 압축 본문, 헤더 줄 접기는
   4. 요청줄과 헤더(8KiB, 32줄, 본문까지 5초 안에)                   431, 408, 400, 413
   5. 토큰(Authorization: Bearer)                                    401 unauthorized
   6. 메서드, 본문 형식, 본문 읽기(16KiB), 경로                      405, 415, 408, 404
+  7. 기능별 형식 검사(계정 이름, JSON의 칸과 값)                    404, 400
+  8. 횟수 한도. 알림, 조회, 정지, 복구를 따로 센다                  429 rate_limited + Retry-After
+  9. 기능(여기서부터 DB를 쓴다)
 크기와 시간 제한이 토큰 확인보다 앞에 있다. 허용 주소의 다른 프로그램도 토큰 없이 4번까지는 온다.
+
+횟수 한도는 "이동하는 최근 N초 동안 M건"이다. 토큰과 형식 검사를 통과한 요청만 세고, DB 일을 하기 전에
+센다. 그래서 결과가 거절(403, 409, 없는 계정 404)이거나 이미 그 상태(changed:false)여도 한 건이다.
+넘친 요청은 세지 않고 429로 돌려보내며, Retry-After에 다시 보낼 수 있을 때까지 남은 초를 올림해 넣는다.
 
 모든 요청은 소켓 로그에 engine_api 한 줄로 남는다(거절 포함). 토큰, Authorization 헤더, 요청 본문은
 적지 않는다. 요청이 TLS 연결을 마치지 못하면(평문 HTTP, 3초 초과) 줄이 남지 않는다.
@@ -34,12 +41,13 @@ import hashlib
 import ipaddress
 import json
 import logging
+import math
 import os
 import re
 import secrets
 import ssl
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 
 from store import StoreError
@@ -54,6 +62,19 @@ REQUEST_TIMEOUT = 5.0      # TLS 연결 뒤 요청을 다 받을 때까지
 MAX_ACTIVE = 2             # 동시에 처리하는 요청 수
 ALERT_BODY_MAX = 1000      # 알림 글의 글자 수
 ALERT_REMEMBER = 1000      # 중복을 가려내려고 기억하는 최근 알림 수(메모리. 재시작하면 비워진다)
+
+# 횟수 한도의 기본값. 종류: (건수, 초) = 이동하는 최근 N초 동안 받는 요청 수. 값은 예시이고 실제 요청 양을
+# 본 뒤 다시 정한다. 정지만 창이 긴 것은 잘못된 자동 정지가 이어질 때 사람이 끼어들 시간을 두려는 것이다.
+# 복구는 정지 한도에 막히지 않게 따로 센다.
+LIMITS = {
+    "alert": (20, 10),      # 알림
+    "lookup": (20, 10),     # 계정 조회
+    "suspend": (3, 60),     # 정지(disabled)
+    "recover": (6, 10),     # 복구(active)
+}
+LIMIT_ENV = {"alert": "MSG_ENGINE_LIMIT_ALERT", "lookup": "MSG_ENGINE_LIMIT_LOOKUP",
+             "suspend": "MSG_ENGINE_LIMIT_SUSPEND", "recover": "MSG_ENGINE_LIMIT_RECOVER"}
+LIMIT_NAMES = {"alert": "알림", "lookup": "조회", "suspend": "정지", "recover": "복구"}
 
 _NAME = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
 _METHOD = re.compile(r"[A-Z]{1,16}")
@@ -195,6 +216,25 @@ class _Call:
     outcome: dict = field(default_factory=dict)     # changed, alert_id, message_id, duplicate
 
 
+class Window:
+    """이동하는 최근 seconds초 동안 limit건. 받은 요청의 시각만 메모리에 둔다(재시작하면 비워진다)."""
+
+    def __init__(self, limit: int, seconds: float, clock=time.monotonic):
+        self.limit, self.seconds, self._clock = limit, seconds, clock
+        self._times: deque[float] = deque()
+
+    def take(self) -> int:
+        """한 건을 센다. 받았으면 0. 한도가 찼으면 세지 않고, 다시 보낼 수 있을 때까지 남은 초(올림)를 준다.
+        확인과 등록 사이에 기다리는 곳이 없어서 동시에 온 요청도 한도를 넘기지 못한다."""
+        now = self._clock()
+        while self._times and now - self._times[0] >= self.seconds:
+            self._times.popleft()
+        if len(self._times) < self.limit:
+            self._times.append(now)
+            return 0
+        return max(1, math.ceil(self._times[0] + self.seconds - now))
+
+
 async def _discard(reader: asyncio.StreamReader, seconds: float = 0.5, limit: int = 64 * 1024) -> None:
     """거절 응답을 보낸 뒤 상대가 아직 보내던 것을 잠깐 읽어 버린다.
     읽지 않은 것이 남은 채로 닫으면 연결이 강제로 끊겨 상대가 응답을 못 받을 수 있다."""
@@ -213,7 +253,8 @@ class EngineApi:
     def __init__(self, app, slog, *, token: str, allowed_ip: str, header_max: int = HEADER_MAX,
                  lines_max: int = HEADER_LINES_MAX, body_max: int = BODY_MAX,
                  request_timeout: float = REQUEST_TIMEOUT, max_active: int = MAX_ACTIVE,
-                 alert_remember: int = ALERT_REMEMBER, exempt_users=None):
+                 alert_remember: int = ALERT_REMEMBER, exempt_users=None, limits=None,
+                 clock=time.monotonic):
         self.app = app      # Messenger. 기능을 얹을 때 쓴다
         self.slog = slog
         self._token = token.encode("ascii")
@@ -228,6 +269,14 @@ class EngineApi:
         # 엔진이 정지·복구할 수 없는 계정 이름들. None이면 목록을 읽지 못한 것이고 정지·복구를 받지 않는다.
         self.exempt = None if exempt_users is None else frozenset(exempt_users)
         self._status_lock = asyncio.Lock()
+        # 횟수 한도. 통로 하나에 종류마다 창 하나(부르는 쪽이 엔진 한 곳뿐이라 상대별로 나누지 않는다)
+        self._limits = {kind: Window(n, sec, clock) for kind, (n, sec) in {**LIMITS, **(limits or {})}.items()}
+
+    def _count(self, kind: str) -> None:
+        """이 요청을 한 건으로 센다. 한도가 찼으면 429."""
+        wait = self._limits[kind].take()
+        if wait:
+            raise Reject(429, "rate_limited", {"Retry-After": str(wait)})
 
     async def start(self, host: str, port: int, certfile: str, keyfile: str, *,
                     tls_timeout: float = TLS_TIMEOUT) -> asyncio.Server:
@@ -356,6 +405,7 @@ class EngineApi:
         if not _USERNAME.fullmatch(name):
             raise Reject(404, "user_not_found")        # 계정 이름이 될 수 없는 글자. 기록에도 적지 않는다
         call.target = name
+        self._count("lookup")
         info = await self._store(self.app.user_summary(name))
         if info is None:
             raise Reject(404, "user_not_found")
@@ -372,6 +422,7 @@ class EngineApi:
         call.requested_status = status
         if self.exempt is None:
             raise Reject(503, "exempt_list_unavailable")
+        self._count("suspend" if status == "disabled" else "recover")
         # 확인 → 변경을 한 묶음으로. 같은 요청이 동시에 둘 와도 한 번만 바뀐다.
         async with self._status_lock:
             info = await self._store(self.app.user_summary(name))
@@ -395,6 +446,7 @@ class EngineApi:
     async def _op_alert(self, body: bytes, call: _Call) -> tuple[int, dict]:
         alert_id, text, digest = parse_alert(body)
         call.outcome["alert_id"] = alert_id
+        self._count("alert")
         # 확인 → 저장 → 등록을 한 묶음으로. 같은 알림이 동시에 둘 와도 한 건만 저장된다.
         async with self._alert_lock:
             seen = self._alerts.get(alert_id)
@@ -447,6 +499,18 @@ class EngineConfig:
     keyfile: str
     exempt: frozenset | None = None     # None이면 목록을 읽지 못한 것
     exempt_state: str = "missing"       # missing, malformed, empty, ok
+    limits: dict = field(default_factory=lambda: dict(LIMITS))   # 종류 → (건수, 초)
+
+
+def parse_limit(value, default: tuple[int, int]) -> tuple[int, int]:
+    """'건수/초'(예: 3/60)를 읽는다. 변수가 없거나 비어 있으면 기본값. 한도를 끄는 값은 없다
+    (건수 1~10000, 초 1~3600). 모양이 다르면 ValueError."""
+    if value is None or not value.strip():
+        return default
+    m = re.fullmatch(r"(\d{1,5})/(\d{1,4})", value.strip())
+    if m is None or not 1 <= int(m.group(1)) <= 10000 or not 1 <= int(m.group(2)) <= 3600:
+        raise ValueError(value)
+    return int(m.group(1)), int(m.group(2))
 
 
 def parse_exempt(value) -> tuple[frozenset | None, str]:
@@ -482,8 +546,14 @@ def load_config(env) -> EngineConfig | None:
     if not 1 <= port <= 65535:
         raise ConfigError("MSG_ENGINE_PORT는 1~65535의 숫자여야 함")
     exempt, exempt_state = parse_exempt(env.get("MSG_ENGINE_EXEMPT_USERS"))
+    limits = {}
+    for kind, name in LIMIT_ENV.items():
+        try:
+            limits[kind] = parse_limit(env.get(name), LIMITS[kind])
+        except ValueError:
+            raise ConfigError(f"{name}는 '건수/초' 모양이어야 함(예: 3/60. 건수 1~10000, 초 1~3600)") from None
     return EngineConfig(
-        token=token, allowed_ip=allowed, port=port, exempt=exempt, exempt_state=exempt_state,
+        token=token, allowed_ip=allowed, port=port, exempt=exempt, exempt_state=exempt_state, limits=limits,
         host=(env.get("MSG_ENGINE_HOST") or "127.0.0.1").strip(),
         certfile=(env.get("MSG_ENGINE_CERT") or "/etc/noibat-messenger/engine.crt").strip(),
         keyfile=(env.get("MSG_ENGINE_KEY") or "/etc/noibat-messenger/engine.key").strip())
@@ -498,7 +568,8 @@ async def start_from_env(app, slog, env=os.environ) -> asyncio.Server | None:
             return None
         if len(cfg.token) < 32:
             log.warning("엔진 통로: 토큰이 32자보다 짧음")
-        api = EngineApi(app, slog, token=cfg.token, allowed_ip=cfg.allowed_ip, exempt_users=cfg.exempt)
+        api = EngineApi(app, slog, token=cfg.token, allowed_ip=cfg.allowed_ip, exempt_users=cfg.exempt,
+                        limits=cfg.limits)
         server = await api.start(cfg.host, cfg.port, cfg.certfile, cfg.keyfile)
     except ConfigError as e:
         log.error("엔진 통로를 열지 못함: %s. 채팅은 계속 동작", e)
@@ -507,6 +578,11 @@ async def start_from_env(app, slog, env=os.environ) -> asyncio.Server | None:
         log.error("엔진 통로를 열지 못함: %s %s. 채팅은 계속 동작", type(e).__name__, e.strerror or "")
         return None
     log.info("엔진 통로 시작: https://%s:%d/ (허용 주소 %s)", cfg.host, cfg.port, cfg.allowed_ip)
+    log.info("엔진 통로: 횟수 한도 %s", ", ".join(
+        f"{LIMIT_NAMES[kind]} {cfg.limits[kind][0]}건/{cfg.limits[kind][1]}초" for kind in LIMITS))
+    changed = [LIMIT_NAMES[kind] for kind in LIMITS if cfg.limits[kind] != LIMITS[kind]]
+    if changed:
+        log.warning("엔진 통로: 횟수 한도가 정한 기본값과 다름(%s)", ", ".join(changed))
     if cfg.exempt_state == "ok":
         log.info("엔진 통로: 예외 계정 %d개(owner·admin은 목록과 상관없이 바꾸지 않음)", len(cfg.exempt))
     elif cfg.exempt_state == "empty":
