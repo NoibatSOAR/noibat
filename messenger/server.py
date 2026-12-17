@@ -24,6 +24,7 @@ import secrets
 import time
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 
 from websockets.asyncio.server import ServerConnection, serve
 from websockets.datastructures import Headers
@@ -76,6 +77,7 @@ class Conn:
     username: str | None = None
     token: str | None = None
     no_token_logged: bool = False
+    closing: bool = False  # 정지·차단으로 닫는 중. 이 연결이 보내는 요청은 더 받지 않는다
 
 
 def clean_text(value, field: str, max_len: int) -> str:
@@ -170,6 +172,10 @@ class Messenger:
             self.slog.write("disconnect", conn)
 
     async def dispatch(self, conn: Conn, raw) -> None:
+        if conn.closing:
+            # 정지·차단된 계정의 연결. 닫히기 전까지 로그인 없는 연결처럼 계속 쓰지 못하게 요청을 버린다.
+            # (새로 붙는 로그인 없는 연결은 위의 intentional-vuln대로 그대로 받는다.)
+            return
         rid = None
         try:
             if not isinstance(raw, str):
@@ -270,15 +276,53 @@ class Messenger:
         # 실시간 전달은 지금 그 방의 구성원에게만(관제 방 포함 모든 방)
         await self.push_users(await self.store.room_members(room_code), payload)
 
-    async def kick(self, username: str, reason: str) -> None:
+    # 계정의 로그인을 끊는 일을 둘로 나눴다. 앞은 기다리는 곳이 없고, 뒤는 상대가 연결을 닫아 줄 때까지
+    # 연결마다 최대 10초(websockets의 close_timeout 기본값)를 기다릴 수 있다.
+    def _detach_sessions(self, username: str) -> list[Conn]:
+        """그 계정의 로그인을 이 자리에서 무효로 만든다(await 없음). 로그인 토큰을 모두 지우고, 그 계정의
+        연결에서 로그인 정보를 지우고 닫는 중으로 표시한다. 닫아야 할 연결들을 돌려준다."""
         for token, (name, _) in list(self.sessions.items()):
             if name == username:
                 del self.sessions[token]
+        detached = []
         for conn in list(self.conns.values()):
             if conn.username == username:
                 conn.username = conn.token = None
-                await self.send_json(conn, {"type": "kicked", "reason": reason})
-                await conn.ws.close(4001, "session ended")
+                conn.closing = True
+                detached.append(conn)
+        return detached
+
+    async def _close_kicked(self, conns: list[Conn], reason: str) -> None:
+        """끊긴 연결에 알리고 닫는다."""
+        for conn in conns:
+            await self.send_json(conn, {"type": "kicked", "reason": reason})
+            await conn.ws.close(4001, "session ended")
+
+    async def kick(self, username: str, reason: str) -> None:
+        # 관리자 화면의 정지가 쓰는 길. 닫히는 것까지 기다린 뒤 돌아온다(전과 같음).
+        await self._close_kicked(self._detach_sessions(username), reason)
+
+    # 엔진 통로의 정지·복구. 누구를 바꿔도 되는지(관리자·예외 계정·승인 전 거절)는 engine_api.py가 판단하고,
+    # 여기는 바꾸는 일만 한다.
+    async def engine_change_status(self, username: str, status: str, peer) -> list[Conn]:
+        """DB를 바꾸고, 정지라면 그 계정의 로그인을 그 자리에서 무효로 만들고, set_status 줄을 남긴다.
+        연결을 닫는 일은 하지 않고 닫아야 할 연결들을 돌려준다(after_status_change가 뒤에서 닫는다)."""
+        await self.store.set_user_status(username, status)
+        closing = self._detach_sessions(username) if status == "disabled" else []
+        # 관리자가 바꿨을 때와 같은 칸(conn, src_ip, src_port, user)을 쓰되 웹소켓 연결과 계정이 없으므로
+        # 둘은 null, 주소는 엔진의 것이다. 누가 했는지는 actor 칸으로 구분한다.
+        origin = SimpleNamespace(cid=None, ip=peer[0], port=peer[1], username=None)
+        self.slog.write("set_status", origin, actor="engine", target=username, status=status)
+        return closing
+
+    async def after_status_change(self, closing: list[Conn]) -> None:
+        """엔진에 답한 뒤에 이어서 하는 일: 끊긴 연결마다 알리고 닫기, 관리자 화면의 계정 목록 갱신.
+        한 연결이 늦게 닫혀도 다른 연결과 목록 갱신이 밀리지 않게 한꺼번에 돌린다."""
+        results = await asyncio.gather(*(self._close_kicked([conn], "disabled") for conn in closing),
+                                       self.push_admins({"type": "users_changed"}), return_exceptions=True)
+        failed = [r for r in results if isinstance(r, Exception)]
+        if failed:
+            raise failed[0]
 
     # ------------------------------------------------------- 계정과 세션
     async def op_ping(self, conn, msg):

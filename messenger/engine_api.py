@@ -22,7 +22,11 @@ Transfer-Encoding(chunked), Expect, Upgrade, 압축 본문, 헤더 줄 접기는
       같은 alert_id로 같은 글이 다시 오면 저장하지 않고 앞의 번호와 duplicate:true를 준다.
   GET /engine/users/<계정> → {"status","role","session_count"}
       계정 하나의 상태(pending, active, disabled), 역할, 유효한 로그인 수. 읽기만 한다.
-정지·복구는 아직 없다(404).
+  POST /engine/users/<계정>/status  {"status":"disabled"|"active"} → {"status","changed"}
+      정지와 복구. 이미 그 상태면 changed:false. 정지하면 그 계정의 로그인이 그 자리에서 무효가 되고,
+      열려 있던 연결을 닫는 일은 답한 뒤에 한다(연결이 닫히기를 기다리느라 답이 늦지 않게).
+      바꾸지 않는 계정: owner·admin(역할), 예외 계정 목록(MSG_ENGINE_EXEMPT_USERS)에 있는 계정 → 403,
+      승인 전 계정 → 409. 예외 계정 목록이 없거나 형식이 틀리면 정지·복구만 503으로 거절한다.
 """
 
 import asyncio
@@ -58,6 +62,8 @@ _LENGTH = re.compile(r"[0-9]{1,9}")
 _TOKEN_CHARS = r"[A-Za-z0-9._~+/=-]"
 _ALERT_ID = re.compile(r"[a-z0-9-]{1,64}")
 _USER_PATH = re.compile(r"/engine/users/([^/?#]*)")
+_STATUS_PATH = re.compile(r"/engine/users/([^/?#]*)/status")
+_PROTECTED_ROLES = ("owner", "admin")
 _USERNAME = re.compile(r"[a-z0-9_]{3,32}")          # server.py의 USERNAME_RE와 같다
 _BEARER = re.compile(rf"[Bb][Ee][Aa][Rr][Ee][Rr] ({_TOKEN_CHARS}{{1,512}})")
 _ONCE = {"host", "authorization", "content-length", "content-type"}                 # 두 번 오면 거절
@@ -181,6 +187,7 @@ class _Reply:
 @dataclass
 class _Call:
     """호출 기록 한 줄에 들어갈 것. 기능을 처리하는 쪽이 채운다."""
+    peer: tuple = ("?", 0)                          # 보낸 쪽 주소와 포트
     actor: str | None = None                        # 토큰이 맞으면 "engine"
     op: str | None = None                           # alert, get_user, set_status
     target: str | None = None                       # 대상 계정
@@ -206,7 +213,7 @@ class EngineApi:
     def __init__(self, app, slog, *, token: str, allowed_ip: str, header_max: int = HEADER_MAX,
                  lines_max: int = HEADER_LINES_MAX, body_max: int = BODY_MAX,
                  request_timeout: float = REQUEST_TIMEOUT, max_active: int = MAX_ACTIVE,
-                 alert_remember: int = ALERT_REMEMBER):
+                 alert_remember: int = ALERT_REMEMBER, exempt_users=None):
         self.app = app      # Messenger. 기능을 얹을 때 쓴다
         self.slog = slog
         self._token = token.encode("ascii")
@@ -217,7 +224,10 @@ class EngineApi:
         self.alert_remember = alert_remember
         self._alerts: OrderedDict[str, tuple[bytes, int]] = OrderedDict()   # alert_id → (글의 해시, 메시지 번호)
         self._alert_lock = asyncio.Lock()
-        self._tasks: set[asyncio.Task] = set()         # 응답 뒤에 이어서 하는 일(실시간 전달)
+        self._tasks: set[asyncio.Task] = set()         # 응답 뒤에 이어서 하는 일(실시간 전달, 연결 닫기)
+        # 엔진이 정지·복구할 수 없는 계정 이름들. None이면 목록을 읽지 못한 것이고 정지·복구를 받지 않는다.
+        self.exempt = None if exempt_users is None else frozenset(exempt_users)
+        self._status_lock = asyncio.Lock()
 
     async def start(self, host: str, port: int, certfile: str, keyfile: str, *,
                     tls_timeout: float = TLS_TIMEOUT) -> asyncio.Server:
@@ -231,7 +241,7 @@ class EngineApi:
     async def _on_connect(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         started = time.monotonic()
         peer = writer.get_extra_info("peername") or ("?", 0)
-        call, reply, result = _Call(), None, "internal_error"
+        call, reply, result = _Call(peer=peer), None, "internal_error"
         try:
             if not self._is_allowed(peer[0]):
                 result = "ip_denied"                       # 응답 없이 끊는다
@@ -318,6 +328,12 @@ class EngineApi:
             if req.method != "POST":
                 raise Reject(405, "method_not_allowed", {"Allow": "POST"})
             return await self._op_alert(body, call)
+        m = _STATUS_PATH.fullmatch(req.target)
+        if m is not None:
+            call.op = "set_status"
+            if req.method != "POST":
+                raise Reject(405, "method_not_allowed", {"Allow": "POST"})
+            return await self._op_set_status(m.group(1), body, call)
         m = _USER_PATH.fullmatch(req.target)
         if m is not None:
             call.op = "get_user"
@@ -344,6 +360,36 @@ class EngineApi:
         if info is None:
             raise Reject(404, "user_not_found")
         return 200, {"status": info["status"], "role": info["role"], "session_count": info["session_count"]}
+
+    # ------------------------------------------------------------- 정지·복구
+    async def _op_set_status(self, name: str, body: bytes, call: _Call) -> tuple[int, dict]:
+        if not _USERNAME.fullmatch(name):
+            raise Reject(404, "user_not_found")
+        call.target = name
+        status = parse_json_object(body, {"status"})["status"]
+        if not isinstance(status, str) or status not in ("disabled", "active"):
+            raise Reject(400, "bad_request")
+        call.requested_status = status
+        if self.exempt is None:
+            raise Reject(503, "exempt_list_unavailable")
+        # 확인 → 변경을 한 묶음으로. 같은 요청이 동시에 둘 와도 한 번만 바뀐다.
+        async with self._status_lock:
+            info = await self._store(self.app.user_summary(name))
+            if info is None:
+                raise Reject(404, "user_not_found")
+            if info["role"] in _PROTECTED_ROLES or name in self.exempt:
+                raise Reject(403, "protected_account")     # 정지도 복구도 하지 않는다
+            if info["status"] == "pending":
+                raise Reject(409, "pending_account")
+            if info["status"] == status:
+                call.outcome["changed"] = False
+                return 200, {"status": status, "changed": False}
+            # DB 변경 → (정지면) 로그인 무효화 → set_status 줄. 여기까지 끝나야 답한다.
+            closing = await self._store(self.app.engine_change_status(name, status, call.peer))
+        call.outcome["changed"] = True
+        # 열려 있던 연결을 닫고 관리자 화면을 갱신하는 일은 답한 뒤에 한다.
+        self._later(self.app.after_status_change(closing), f"{name} 상태 변경 뒤 연결 닫기·목록 갱신")
+        return 200, {"status": status, "changed": True}
 
     # ------------------------------------------------------------- 알림
     async def _op_alert(self, body: bytes, call: _Call) -> tuple[int, dict]:
@@ -399,6 +445,21 @@ class EngineConfig:
     port: int
     certfile: str
     keyfile: str
+    exempt: frozenset | None = None     # None이면 목록을 읽지 못한 것
+    exempt_state: str = "missing"       # missing, malformed, empty, ok
+
+
+def parse_exempt(value) -> tuple[frozenset | None, str]:
+    """MSG_ENGINE_EXEMPT_USERS=a,b 를 읽는다. 변수가 없으면 (None, "missing"), 이름이 될 수 없는 것이
+    하나라도 있으면 (None, "malformed"). 빈 값을 일부러 적은 것은 빈 목록으로 받는다("empty")."""
+    if value is None:
+        return None, "missing"
+    if not value.strip():
+        return frozenset(), "empty"
+    names = [n.strip() for n in value.split(",")]
+    if not all(_USERNAME.fullmatch(n) for n in names):
+        return None, "malformed"
+    return frozenset(names), "ok"
 
 
 def load_config(env) -> EngineConfig | None:
@@ -420,8 +481,9 @@ def load_config(env) -> EngineConfig | None:
         port = 0
     if not 1 <= port <= 65535:
         raise ConfigError("MSG_ENGINE_PORT는 1~65535의 숫자여야 함")
+    exempt, exempt_state = parse_exempt(env.get("MSG_ENGINE_EXEMPT_USERS"))
     return EngineConfig(
-        token=token, allowed_ip=allowed, port=port,
+        token=token, allowed_ip=allowed, port=port, exempt=exempt, exempt_state=exempt_state,
         host=(env.get("MSG_ENGINE_HOST") or "127.0.0.1").strip(),
         certfile=(env.get("MSG_ENGINE_CERT") or "/etc/noibat-messenger/engine.crt").strip(),
         keyfile=(env.get("MSG_ENGINE_KEY") or "/etc/noibat-messenger/engine.key").strip())
@@ -436,7 +498,7 @@ async def start_from_env(app, slog, env=os.environ) -> asyncio.Server | None:
             return None
         if len(cfg.token) < 32:
             log.warning("엔진 통로: 토큰이 32자보다 짧음")
-        api = EngineApi(app, slog, token=cfg.token, allowed_ip=cfg.allowed_ip)
+        api = EngineApi(app, slog, token=cfg.token, allowed_ip=cfg.allowed_ip, exempt_users=cfg.exempt)
         server = await api.start(cfg.host, cfg.port, cfg.certfile, cfg.keyfile)
     except ConfigError as e:
         log.error("엔진 통로를 열지 못함: %s. 채팅은 계속 동작", e)
@@ -445,4 +507,12 @@ async def start_from_env(app, slog, env=os.environ) -> asyncio.Server | None:
         log.error("엔진 통로를 열지 못함: %s %s. 채팅은 계속 동작", type(e).__name__, e.strerror or "")
         return None
     log.info("엔진 통로 시작: https://%s:%d/ (허용 주소 %s)", cfg.host, cfg.port, cfg.allowed_ip)
+    if cfg.exempt_state == "ok":
+        log.info("엔진 통로: 예외 계정 %d개(owner·admin은 목록과 상관없이 바꾸지 않음)", len(cfg.exempt))
+    elif cfg.exempt_state == "empty":
+        log.warning("엔진 통로: 예외 계정 목록이 비어 있음. owner·admin 말고는 모두 정지 대상이 될 수 있음")
+    else:
+        why = "없어" if cfg.exempt_state == "missing" else "형식이 틀려"
+        log.error("엔진 통로: 예외 계정 목록(MSG_ENGINE_EXEMPT_USERS)이 %s 정지·복구 요청은 받지 않음. "
+                  "알림과 조회는 받음", why)
     return server
