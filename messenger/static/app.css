@@ -186,7 +186,7 @@ input:focus, select:focus { outline: none; border-color: var(--accent); box-shad
 .admin-table td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: middle; }
 .who-cell { display: flex; align-items: center; gap: 10px; min-width: 170px; }
 .who-cell b { display: block; }
-.who-cell span { display: block; }
+.who-cell div span { display: block; }
 .acts { display: flex; flex-wrap: wrap; gap: 6px; }
 .pill { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 999px; padding: 2px 10px; white-space: nowrap; background: var(--soft); color: var(--mut); }
 .pill.role-owner { background: #e6f2ef; color: var(--accent); }
