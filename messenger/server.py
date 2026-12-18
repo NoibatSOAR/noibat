@@ -392,7 +392,10 @@ class Messenger:
     # ------------------------------------------------------------- 조회
     async def op_rooms(self, conn, msg):
         user = await self.need_user(conn)
-        names = {u.username: u.display_name for u in await self.store.list_users()}
+        users = await self.store.list_users()
+        names = {u.username: u.display_name for u in users}
+        # owner 자신이 아니면 구성원 목록에서 owner를 뺀다(복구용 계정이 누구인지 드러내지 않음)
+        hidden = set() if user.role == "owner" else {u.username for u in users if u.role == "owner"}
         rooms = []
         for s in await self.store.list_rooms_for(user.username):
             r = s.room
@@ -404,7 +407,7 @@ class Messenger:
             rooms.append({"room": r.room_code, "name": name, "type": r.room_type, "peer": peer,
                           "unread": s.unread, "last_read": s.last_read_message_id,
                           "members": [{"username": m, "display_name": names.get(m, m)}
-                                      for m in s.members]})
+                                      for m in s.members if m not in hidden]})
         return {"rooms": rooms}
 
     async def op_users(self, conn, msg):
@@ -413,7 +416,9 @@ class Messenger:
         soc = set(await self.store.room_members(SOC)) if admin else set()
         users = [{"username": u.username, "display_name": u.display_name, "role": u.role,
                   **({"status": u.status, "soc": u.username in soc} if admin else {})}
-                 for u in await self.store.list_users() if admin or u.status == "active"]
+                 for u in await self.store.list_users()
+                 if (user.role == "owner" or u.role != "owner")       # owner는 owner 자신에게만 보임
+                 and (admin or u.status == "active")]
         return {"users": users}
 
     def history_keys(self, conn: Conn, user) -> list[tuple[str, str]]:
