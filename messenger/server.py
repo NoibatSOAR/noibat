@@ -305,7 +305,7 @@ class Messenger:
         # 관리자 화면의 정지가 쓰는 길. 닫히는 것까지 기다린 뒤 돌아온다(전과 같음).
         await self._close_kicked(self._detach_sessions(username), reason)
 
-    # 엔진 통로의 정지·복구. 누구를 바꿔도 되는지(관리자·예외 계정·승인 전 거절)는 engine_api.py가 판단하고,
+    # 엔진 통로의 정지·복구. 누구를 바꿔도 되는지(owner·예외 계정·승인 전 거절)는 engine_api.py가 판단하고,
     # 여기는 바꾸는 일만 한다.
     async def engine_change_status(self, username: str, status: str, peer) -> list[Conn]:
         """DB를 바꾸고, 정지라면 그 계정의 로그인을 그 자리에서 무효로 만들고, set_status 줄을 남긴다.

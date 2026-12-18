@@ -32,7 +32,7 @@ Transfer-Encoding(chunked), Expect, Upgrade, 압축 본문, 헤더 줄 접기는
   POST /engine/users/<계정>/status  {"status":"disabled"|"active"} → {"status","changed"}
       정지와 복구. 이미 그 상태면 changed:false. 정지하면 그 계정의 로그인이 그 자리에서 무효가 되고,
       열려 있던 연결을 닫는 일은 답한 뒤에 한다(연결이 닫히기를 기다리느라 답이 늦지 않게).
-      바꾸지 않는 계정: owner·admin(역할), 예외 계정 목록(MSG_ENGINE_EXEMPT_USERS)에 있는 계정 → 403,
+      바꾸지 않는 계정: owner(역할), 예외 계정 목록(MSG_ENGINE_EXEMPT_USERS)에 있는 계정 → 403,
       승인 전 계정 → 409. 예외 계정 목록이 없거나 형식이 틀리면 정지·복구만 503으로 거절한다.
 """
 
@@ -84,7 +84,7 @@ _TOKEN_CHARS = r"[A-Za-z0-9._~+/=-]"
 _ALERT_ID = re.compile(r"[a-z0-9-]{1,64}")
 _USER_PATH = re.compile(r"/engine/users/([^/?#]*)")
 _STATUS_PATH = re.compile(r"/engine/users/([^/?#]*)/status")
-_PROTECTED_ROLES = ("owner", "admin")
+_PROTECTED_ROLES = ("owner",)  # admin도 정지 대상. owner는 잘못된 정지를 되돌릴 복구용 계정이라 남긴다
 _USERNAME = re.compile(r"[a-z0-9_]{3,32}")          # server.py의 USERNAME_RE와 같다
 _BEARER = re.compile(rf"[Bb][Ee][Aa][Rr][Ee][Rr] ({_TOKEN_CHARS}{{1,512}})")
 _ONCE = {"host", "authorization", "content-length", "content-type"}                 # 두 번 오면 거절
@@ -584,9 +584,9 @@ async def start_from_env(app, slog, env=os.environ) -> asyncio.Server | None:
     if changed:
         log.warning("엔진 통로: 횟수 한도가 정한 기본값과 다름(%s)", ", ".join(changed))
     if cfg.exempt_state == "ok":
-        log.info("엔진 통로: 예외 계정 %d개(owner·admin은 목록과 상관없이 바꾸지 않음)", len(cfg.exempt))
+        log.info("엔진 통로: 예외 계정 %d개(owner는 목록과 상관없이 바꾸지 않음)", len(cfg.exempt))
     elif cfg.exempt_state == "empty":
-        log.warning("엔진 통로: 예외 계정 목록이 비어 있음. owner·admin 말고는 모두 정지 대상이 될 수 있음")
+        log.warning("엔진 통로: 예외 계정 목록이 비어 있음. owner 말고는 모두 정지 대상이 될 수 있음")
     else:
         why = "없어" if cfg.exempt_state == "missing" else "형식이 틀려"
         log.error("엔진 통로: 예외 계정 목록(MSG_ENGINE_EXEMPT_USERS)이 %s 정지·복구 요청은 받지 않음. "
