@@ -239,10 +239,13 @@ class Messenger:
             raise AppError("no_room", "없는 방입니다.")
         return room
 
-    async def need_target(self, msg: dict):
+    async def need_target(self, msg: dict, hide_owner: bool = False):
+        """hide_owner: owner 자신이 아닌 사람(admin 포함)이 부르면 owner를 없는 계정처럼 다룬다.
+        owner는 엔진이 정지하지 않는 복구용 계정이라 누구인지 다른 계정에 드러내지 않는다.
+        admin도 정지 대상이고 owner를 바꿀 수 있는 기능이 없어서 admin에게도 숨긴다."""
         name = msg.get("username")
         user = await self.store.get_user(name) if isinstance(name, str) else None
-        if user is None:
+        if user is None or (hide_owner and user.role == "owner"):
             raise AppError("no_user", "없는 계정입니다.")
         return user
 
@@ -565,7 +568,7 @@ class Messenger:
             raise AppError("forbidden", "사람이 만든 방에만 초대할 수 있습니다.")
         if not await self.store.is_member(room.room_code, user.username):
             raise AppError("forbidden", "이 방의 구성원만 초대할 수 있습니다.")
-        target = await self.need_target(msg)
+        target = await self.need_target(msg, hide_owner=user.role != "owner")
         if target.status != "active":
             raise AppError("forbidden", "승인된 계정만 초대할 수 있습니다.")
         await self.store.add_member(room.room_code, target.username)
@@ -587,7 +590,7 @@ class Messenger:
 
     async def op_dm_open(self, conn, msg):
         user = await self.need_user(conn)
-        target = await self.need_target(msg)
+        target = await self.need_target(msg, hide_owner=user.role != "owner")
         if target.username == user.username or target.status != "active":
             raise AppError("forbidden", "승인된 다른 팀원과만 1:1 대화를 할 수 있습니다.")
         room = await self.store.open_dm(user.username, target.username)
@@ -596,8 +599,8 @@ class Messenger:
 
     # ------------------------------------------------------------- 관리
     async def op_approve(self, conn, msg):
-        await self.need_admin(conn)
-        target = await self.need_target(msg)
+        actor = await self.need_admin(conn)
+        target = await self.need_target(msg, hide_owner=actor.role != "owner")
         if target.status != "pending":
             raise AppError("bad_request", "승인 대기 중인 계정이 아닙니다.")
         await self.store.approve_user(target.username)
@@ -608,7 +611,7 @@ class Messenger:
 
     async def op_set_status(self, conn, msg):
         actor = await self.need_admin(conn)
-        target = await self.need_target(msg)
+        target = await self.need_target(msg, hide_owner=actor.role != "owner")
         status = msg.get("status")
         if status not in ("active", "disabled") or target.status == "pending":
             raise AppError("bad_request", "승인된 계정을 active 또는 disabled로 바꿉니다.")
@@ -636,8 +639,8 @@ class Messenger:
         return {}
 
     async def op_soc_member(self, conn, msg):
-        await self.need_admin(conn)
-        target = await self.need_target(msg)
+        actor = await self.need_admin(conn)
+        target = await self.need_target(msg, hide_owner=actor.role != "owner")
         action = msg.get("action")
         if action == "add":
             if target.status != "active":
