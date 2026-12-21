@@ -4,38 +4,130 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/shop.php';
 
-$user = requireUser();
+$user = requireUser('cart');
 $userId = (int) $user['id'];
 $error = '';
-$address = $user['address'] ?? '';
+$form = $_SESSION['cart_form'] ?? [];
+unset($_SESSION['cart_form']);
+$profile = profileShipping($user['address'] ?? '');
+$recipient = $user['full_name'] ?? '';
+$phone = $profile['phone'];
+$address = $profile['address'];
+$selected = $form['selected'] ?? null;
+$quantities = $form['quantities'] ?? [];
+$added = $_SESSION['cart_added'] ?? false;
+unset($_SESSION['cart_added']);
+$draft = $_SESSION['cart_checkout'] ?? null;
+if ($draft !== null && $draft['user_id'] !== $userId) {
+    $draft = null;
+    unset($_SESSION['cart_checkout']);
+}
+$step = $_GET['step'] ?? '';
+$shipping = $step === 'shipping' && $draft !== null;
+if ($step === 'shipping' && !$shipping) {
+    redirect('cart.php');
+}
+if ($shipping || ($step === 'items' && $draft !== null)) {
+    $quantities = $draft['quantities'];
+    $selected = array_fill_keys(array_keys($quantities), true);
+}
 
 if (isPost()) {
-    verifyCsrf();
     $action = postText('action');
+    $updateId = postText('update_product');
+    $removeId = postText('remove_product');
+    $rowId = $removeId !== '' ? $removeId : $updateId;
+    if ($removeId !== '') {
+        $action = 'remove';
+    } elseif ($updateId !== '') {
+        $action = 'update';
+    }
+    // intentional-vuln: CSRF token is not checked for update and place_order (C-01, C-02)
+    if ($action !== 'update' && $action !== 'place_order') {
+        verifyCsrf();
+    }
+    if ($action === 'prepare_order' || $rowId !== '') {
+        $selected = [];
+        $posted = $_POST['selected'] ?? [];
+        if (is_array($posted)) {
+            foreach ($posted as $value) {
+                $id = filter_var($value, FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+                if ($id !== false) {
+                    $selected[$id] = true;
+                }
+            }
+        }
+        $quantities = is_array($_POST['quantities'] ?? null) ? $_POST['quantities'] : [];
+    }
+
     try {
         if ($action === 'place_order') {
-            $address = postText('shipping_address');
-            if (preg_match('/^.{1,300}$/us', $address) !== 1) {
-                throw new DomainException('Enter a shipping address of up to 300 characters.');
+            if (!$shipping || !hash_equals($draft['token'], postText('checkout_token'))) {
+                throw new DomainException('장바구니에서 상품을 다시 선택해 주세요.');
             }
-            $_SESSION['placed_order'] = placeOrder($userId, $address);
+            $recipient = postText('shipping_recipient');
+            $phone = postText('shipping_phone');
+            $address = postText('shipping_address');
+            if (!preg_match('/^.{1,' . SHIPPING_NAME_MAX_CHARS . '}$/uD', $recipient)) {
+                throw new DomainException('수령인을 ' . SHIPPING_NAME_MAX_CHARS . '자 이내로 입력해 주세요.');
+            }
+            if (!validShippingPhone($phone)) {
+                throw new DomainException('연락처를 확인해 주세요.');
+            }
+            if (!preg_match('/^.{1,' . SHIPPING_ADDRESS_MAX_CHARS . '}$/us', $address)) {
+                throw new DomainException('배송지를 ' . SHIPPING_ADDRESS_MAX_CHARS . '자 이내로 입력해 주세요.');
+            }
+            $shippingAddress = '수령인 ' . $recipient . "\n" . '연락처 ' . $phone . "\n" . $address;
+            $_SESSION['placed_order'] = placeOrder($userId, $shippingAddress, $draft['quantities']);
+            unset($_SESSION['cart_checkout']);
             redirect('orders.php');
         }
-        if ($action !== 'add' && $action !== 'update') {
+        if ($action === 'prepare_order') {
+            if (!$selected) {
+                throw new DomainException('주문할 상품을 한 개 이상 선택해 주세요.');
+            }
+            $available = array_column(cartItems($userId), null, 'product_id');
+            $orderQuantities = [];
+            foreach (array_keys($selected) as $id) {
+                $quantity = parseCartQuantity($quantities[$id] ?? '');
+                if ($quantity === false) {
+                    throw new DomainException('선택한 상품의 수량을 1~' . CART_MAX_QUANTITY . '개로 입력해 주세요.');
+                }
+                $item = $available[$id] ?? null;
+                if (!$item || $item['status'] !== 'active' || $quantity > (int) $item['stock']) {
+                    throw new DomainException('선택한 상품의 재고와 수량을 확인해 주세요.');
+                }
+                $orderQuantities[$id] = $quantity;
+            }
+            $_SESSION['cart_checkout'] = [
+                'user_id' => $userId,
+                'quantities' => $orderQuantities,
+                'token' => bin2hex(random_bytes(24)),
+            ];
+            redirect('cart.php?step=shipping');
+        }
+        if (!in_array($action, ['add', 'update', 'remove'], true)) {
             http_response_code(400);
-            exit('Unknown cart action.');
+            exit('지원하지 않는 장바구니 요청입니다.');
         }
 
-        $productId = filter_var(postText('product_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        $quantity = filter_var(
-            postText('quantity'),
-            FILTER_VALIDATE_INT,
-            ['options' => ['min_range' => $action === 'add' ? 1 : 0, 'max_range' => 99]]
+        $productId = filter_var($rowId !== '' ? $rowId : postText('product_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
+        $quantity = $action === 'remove' ? 0 : parseCartQuantity(
+            $updateId !== '' ? ($quantities[$productId] ?? '') : postText('quantity')
         );
         if ($productId === false || $quantity === false) {
-            throw new DomainException('Choose a valid product and quantity.');
+            throw new DomainException('상품과 수량을 확인해 주세요.');
         }
         changeCart($userId, $productId, $quantity, $action === 'add');
+        unset($_SESSION['cart_checkout']);
+        if ($action === 'add') {
+            $_SESSION['cart_added'] = true;
+        } elseif ($rowId !== '') {
+            if ($action === 'remove') {
+                unset($selected[$productId], $quantities[$productId]);
+            }
+            $_SESSION['cart_form'] = ['selected' => $selected, 'quantities' => $quantities];
+        }
         redirect('cart.php');
     } catch (DomainException $problem) {
         $error = $problem->getMessage();
@@ -43,58 +135,140 @@ if (isPost()) {
 }
 
 $items = cartItems($userId);
-$total = array_sum(array_column($items, 'subtotal'));
-$pageTitle = 'Cart';
+$totalCents = 0;
+$totalQuantity = 0;
+foreach ($items as &$item) {
+    $id = (int) $item['product_id'];
+    $typedQuantity = parseCartQuantity($quantities[$id] ?? '');
+    $item['display_quantity'] = $typedQuantity === false ? (int) $item['quantity'] : $typedQuantity;
+    $item['max_quantity'] = $item['status'] === 'active' ? min((int) $item['stock'], CART_MAX_QUANTITY) : 0;
+    $item['unit_cents'] = (int) round((float) $item['price'] * 100);
+    $item['subtotal_cents'] = $item['unit_cents'] * $item['display_quantity'];
+    $item['selected'] = $selected === null || isset($selected[$id]);
+    if ($item['selected']) {
+        $totalQuantity += $item['display_quantity'];
+        $totalCents += $item['subtotal_cents'];
+    }
+}
+unset($item);
+$shippingItems = [];
+if ($shipping) {
+    foreach ($items as $item) {
+        if ($item['selected']) {
+            $shippingItems[] = $item;
+        }
+    }
+    if (count($shippingItems) !== count($draft['quantities'])) {
+        $error = '장바구니가 바뀌었습니다. 주문할 상품을 다시 선택해 주세요.';
+        $shippingItems = [];
+    }
+}
+$pageTitle = $shipping ? '배송지 입력' : '장바구니';
 require __DIR__ . '/includes/header.php';
 ?>
-<section class="container mx-auto max-w-4xl px-4 py-10">
-    <h1 class="mb-6 text-3xl font-bold">Cart</h1>
+<section class="shop-page bg-white">
+    <h1 class="shop-page-title"><?= displayData($pageTitle) ?></h1>
+    <?php if ($added): ?>
+        <div class="shop-cart-added mb-4">
+            <p role="status">상품을 장바구니에 담았습니다.</p>
+            <a class="outdoor-reset" href="index.php?view=all#products">계속 쇼핑하기</a>
+        </div>
+    <?php endif; ?>
+    <ol class="shop-checkout-steps" aria-label="구매 진행 단계">
+        <li<?= !$shipping ? ' aria-current="step"' : '' ?>>장바구니</li>
+        <li<?= $shipping ? ' aria-current="step"' : '' ?>>배송지 입력</li>
+        <li>주문 완료</li>
+    </ol>
     <?php if ($error !== ''): ?>
         <p role="alert" class="mb-4 rounded-lg bg-red-50 p-3 text-red-800"><?= displayData($error) ?></p>
     <?php endif; ?>
-    <?php if ($items === []): ?>
-        <p class="mb-4 rounded-lg bg-white p-5">Your cart is empty.</p>
-        <a class="font-semibold text-blue-600" href="index.php#products">Browse products</a>
-    <?php else: ?>
-        <ul class="mb-6 divide-y divide-gray-200 rounded-2xl bg-white p-5 shadow">
-            <?php foreach ($items as $item): ?>
-                <li class="flex flex-wrap items-center justify-between gap-4 py-4">
-                    <div>
-                        <h2 class="font-semibold"><?= displayData($item['name']) ?></h2>
-                        <p class="text-sm text-gray-600"><?= formatCurrency($item['price']) ?> each</p>
-                        <?php if ($item['status'] !== 'active' || $item['quantity'] > $item['stock']): ?>
-                            <p class="text-sm text-red-800">Quantity unavailable</p>
-                        <?php endif; ?>
-                    </div>
-                    <form class="flex flex-wrap items-center gap-3" method="post" action="cart.php">
-                        <input type="hidden" name="csrf" value="<?= displayData(csrfToken()) ?>">
-                        <input type="hidden" name="action" value="update">
-                        <input type="hidden" name="product_id" value="<?= (int) $item['product_id'] ?>">
-                        <label for="quantity-<?= (int) $item['product_id'] ?>" class="text-sm">Quantity</label>
-                        <input class="w-20 rounded-lg border border-gray-300 px-2 py-1"
-                               id="quantity-<?= (int) $item['product_id'] ?>" name="quantity" type="number"
-                               min="0" max="99" required value="<?= (int) $item['quantity'] ?>">
-                        <button class="font-semibold text-blue-600" type="submit">Update</button>
-                        <strong><?= formatCurrency($item['subtotal']) ?></strong>
-                    </form>
-                </li>
-            <?php endforeach; ?>
-        </ul>
-        <p class="mb-6 text-sm text-gray-600">Set the quantity to 0 to remove an item.</p>
-        <form class="space-y-4 rounded-2xl bg-white p-6 shadow" method="post" action="cart.php">
-            <input type="hidden" name="csrf" value="<?= displayData(csrfToken()) ?>">
-            <input type="hidden" name="action" value="place_order">
-            <div>
-                <label class="mb-1 block font-semibold" for="shipping-address">Shipping address</label>
-                <textarea class="w-full rounded-lg border border-gray-300 px-3 py-2" id="shipping-address"
-                          name="shipping_address" autocomplete="street-address" rows="3"
-                          maxlength="300" required><?= displayData($address) ?></textarea>
+    <?php if ($shipping): ?>
+        <?php if ($shippingItems !== []): ?>
+            <ul class="shop-cart-list shop-divider-list" aria-label="선택한 상품">
+                <?php foreach ($shippingItems as $item): ?>
+                    <li class="shop-item-grid shop-divider-row">
+                        <span class="shop-item-name"><?= displayData($item['name']) ?></span>
+                        <span><?= $item['display_quantity'] ?>개</span>
+                        <strong class="shop-money" data-cart-subtotal><?= formatCurrency($item['subtotal_cents'] / 100) ?></strong>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+            <div class="shop-cart-summary shop-divider-summary shop-item-grid">
+                <p>주문 수량 <strong><?= $totalQuantity ?>개</strong></p>
+                <p>총 결제금액 <strong class="shop-money" id="shop-cart-total"><?= formatCurrency($totalCents / 100) ?></strong></p>
             </div>
-            <div class="flex flex-wrap items-center justify-between gap-4">
-                <strong class="text-xl">Total <?= formatCurrency($total) ?></strong>
-                <button class="rounded-lg bg-blue-600 px-5 py-3 font-semibold text-white" type="submit">Place order</button>
+            <form method="post" action="cart.php?step=shipping" class="shop-form">
+                <input type="hidden" name="csrf" value="<?= displayData(csrfToken()) ?>">
+                <input type="hidden" name="action" value="place_order">
+                <input type="hidden" name="checkout_token" value="<?= displayData($draft['token']) ?>">
+                <div class="shop-field">
+                    <label for="shipping-recipient">수령인</label>
+                    <input class="shop-input" id="shipping-recipient"
+                           name="shipping_recipient" autocomplete="shipping name" maxlength="<?= SHIPPING_NAME_MAX_CHARS ?>" required value="<?= displayData($recipient) ?>">
+                </div>
+                <div class="shop-field">
+                    <label for="shipping-phone">연락처</label>
+                    <input class="shop-input" id="shipping-phone" type="tel"
+                           name="shipping_phone" autocomplete="shipping tel" maxlength="<?= SHIPPING_PHONE_MAX_CHARS ?>" required value="<?= displayData($phone) ?>">
+                </div>
+                <div class="shop-field">
+                    <label for="shipping-address">배송지</label>
+                    <textarea class="shop-input" id="shipping-address"
+                              name="shipping_address" autocomplete="shipping street-address" rows="3"
+                              maxlength="<?= SHIPPING_ADDRESS_MAX_CHARS ?>" required><?= displayData($address) ?></textarea>
+                </div>
+                <div class="shop-actions">
+                    <a class="outdoor-reset" href="cart.php?step=items">이전 · 상품 선택</a>
+                    <button class="outdoor-action" type="submit">선택 상품 주문하기</button>
+                </div>
+            </form>
+        <?php else: ?>
+            <div class="shop-actions"><a class="outdoor-action" href="cart.php?step=items">장바구니로 돌아가기</a></div>
+        <?php endif; ?>
+    <?php elseif ($items === []): ?>
+        <p class="mb-4">장바구니가 비어 있습니다.</p>
+        <div class="shop-actions"><a class="outdoor-action" href="index.php?view=all#products">상품 둘러보기</a></div>
+    <?php else: ?>
+        <form method="post" action="cart.php" id="shop-cart-form">
+            <input type="hidden" name="csrf" value="<?= displayData(csrfToken()) ?>">
+            <input type="hidden" name="action" value="prepare_order">
+            <div class="shop-actions shop-cart-selection">
+                <button type="button" id="shop-cart-select-all">전체 선택</button>
+                <button type="button" id="shop-cart-clear-all">전체 해제</button>
+            </div>
+            <ul class="shop-cart-list shop-divider-list">
+                <?php foreach ($items as $item): $id = (int) $item['product_id']; ?>
+                    <li class="shop-item-grid shop-divider-row" data-unit-cents="<?= $item['unit_cents'] ?>">
+                        <div>
+                            <label class="shop-cart-name">
+                                <input type="checkbox" name="selected[]" value="<?= $id ?>" <?= $item['selected'] ? 'checked' : '' ?>
+                                       aria-label="<?= displayData($item['name'] . ' 주문 선택') ?>">
+                                <span><?= displayData($item['name']) ?></span>
+                            </label>
+                            <button class="shop-row-remove shop-cart-remove" type="submit" name="remove_product" value="<?= $id ?>"
+                                    aria-label="<?= displayData($item['name'] . ' 삭제') ?>" formnovalidate>삭제</button>
+                            <p class="shop-cart-stock-warning text-red-800" data-cart-stock-warning<?= $item['display_quantity'] <= $item['max_quantity'] ? ' hidden' : '' ?>>현재 수량으로는 주문할 수 없습니다.</p>
+                        </div>
+                        <div class="shop-cart-quantity">
+                            <label for="quantity-<?= $id ?>" class="shop-field-label">수량</label>
+                            <input class="shop-input shop-quantity-input"
+                                   id="quantity-<?= $id ?>" name="quantities[<?= $id ?>]" type="number"
+                                   min="1" max="<?= $item['max_quantity'] ?>" value="<?= $item['display_quantity'] ?>" required>
+                        </div>
+                        <strong class="shop-money" data-cart-subtotal><?= formatCurrency($item['subtotal_cents'] / 100) ?></strong>
+                    </li>
+                <?php endforeach; ?>
+            </ul>
+            <p class="mb-4" id="shop-cart-validation" role="status" hidden>선택한 상품의 수량을 재고 범위에서 입력해 주세요.</p>
+            <div class="shop-cart-summary shop-divider-summary shop-item-grid" aria-live="polite" aria-atomic="true">
+                <p>주문 수량 <strong id="shop-cart-quantity"><?= $totalQuantity ?>개</strong></p>
+                <p>총 결제금액 <strong class="shop-money" id="shop-cart-total"><?= formatCurrency($totalCents / 100) ?></strong></p>
+            </div>
+            <div class="shop-actions">
+                <button class="outdoor-action" id="shop-cart-checkout" type="submit" formnovalidate>다음 · 배송지 입력</button>
             </div>
         </form>
+        <script src="assets/cart.js" defer></script>
     <?php endif; ?>
 </section>
 <?php require __DIR__ . '/includes/footer.php'; ?>
