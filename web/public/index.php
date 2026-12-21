@@ -4,98 +4,149 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/includes/config.php';
 
-$products = dbQuery(
-    "SELECT p.id, p.name, p.description, p.price, p.stock, c.name AS category_name
-     FROM products p LEFT JOIN categories c ON p.category_id = c.id
-     WHERE p.status = 'active'
-     ORDER BY p.created_at DESC, p.id LIMIT 8"
-)->fetchAll();
-$pageTitle = 'Welcome';
+$brand = require __DIR__ . '/includes/brand.php';
+$productMedia = require __DIR__ . '/includes/product-media.php';
+$search = $_GET['q'] ?? '';
+$search = is_string($search) ? trim($search) : '';
+$viewAll = ($_GET['view'] ?? null) === 'all';
+$category = $_GET['category'] ?? '';
+$category = is_string($category) ? $category : '';
+$categoryName = $brand['categories'][$category] ?? '';
+if ($categoryName === '') {
+    $category = '';
+}
+$showProducts = $viewAll || $search !== '' || $category !== '';
+$products = [];
+
+if ($showProducts) {
+    $sql = "SELECT p.id, p.name, p.description, p.price, c.name AS category_name
+            FROM products p LEFT JOIN categories c ON p.category_id = c.id
+            WHERE p.status = 'active'";
+    $parameters = [];
+    if ($category !== '') {
+        $sql .= ' AND c.name = ?';
+        $parameters[] = $categoryName;
+    }
+    if ($search !== '') {
+        // intentional-vuln: user input concatenated into SQL (S-01) — LIKE 와일드카드만 가리고
+        // 작은따옴표는 의도적으로 그대로 둠(인젝션 지점 유지)
+        $likeSearch = strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']);
+        $sql .= " AND p.name LIKE '%" . $likeSearch . "%' ESCAPE '!'";
+    }
+    $products = dbQuery($sql . ' ORDER BY p.created_at DESC, p.id', $parameters)->fetchAll();
+}
+
+$pageTitle = $viewAll ? '전체 상품' : ($categoryName !== '' ? $categoryName : ($showProducts ? '검색 결과' : '아웃도어 장비'));
+$catalogParams = $viewAll ? ['view' => 'all'] : [];
+if ($category !== '') {
+    $catalogParams['category'] = $category;
+}
+$resetUrl = $catalogParams ? 'index.php?' . http_build_query($catalogParams) . '#products' : 'index.php';
 require __DIR__ . '/includes/header.php';
 ?>
-<div class="min-h-screen bg-gradient-to-br from-gray-50 to-gray-100">
-    <div class="container mx-auto px-4 py-8">
-        <section class="relative mb-12 overflow-hidden rounded-3xl bg-gradient-to-r from-blue-600 via-purple-600 to-blue-800 p-12 text-center shadow-2xl">
-            <div class="absolute inset-0 bg-black bg-opacity-20"></div>
-            <div class="relative z-10">
-                <h1 class="mb-6 text-6xl font-bold leading-tight text-white">
-                    Welcome to <span class="bg-gradient-to-r from-yellow-400 to-orange-500 bg-clip-text text-transparent">Click &amp; Smile</span>
-                </h1>
-                <p class="mx-auto mb-8 max-w-2xl text-xl leading-relaxed text-blue-100">
-                    Your trusted online shopping destination for quality products at great prices!
-                </p>
-                <a href="#products" class="inline-block rounded-xl bg-gradient-to-r from-yellow-400 to-orange-500 px-8 py-4 text-lg font-bold text-gray-900 transition-all hover:shadow-2xl">
-                    <svg aria-hidden="true" class="mr-2 inline h-6 w-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 11V7a4 4 0 00-8 0v4M5 9h14l1 12H4L5 9z"></path>
-                    </svg>
-                    Shop Now
-                </a>
-            </div>
-            <div class="absolute left-10 top-10 h-20 w-20 rounded-full bg-white bg-opacity-10"></div>
-            <div class="absolute bottom-10 right-10 h-16 w-16 rounded-full bg-white bg-opacity-10"></div>
-            <div class="absolute left-1/4 top-1/2 h-12 w-12 rounded-full bg-white bg-opacity-10"></div>
-        </section>
+<div class="outdoor-home"<?= $viewAll ? ' id="products"' : '' ?>>
+    <div class="outdoor-quick-search">
+      <div class="outdoor-wrap">
+        <form class="outdoor-search" action="index.php#products" method="get" role="search">
+            <?php if ($category !== ''): ?>
+                <input name="category" type="hidden" value="<?= displayData($category) ?>">
+            <?php endif; ?>
+            <?php if ($viewAll): ?>
+                <input name="view" type="hidden" value="all">
+            <?php endif; ?>
+            <label class="outdoor-sr-only" for="product-search">상품명</label>
+            <input id="product-search" name="q" type="search" value="<?= displayData($search) ?>" placeholder="상품명 검색 · 예: 헤드램프">
+            <button type="submit">검색</button>
+        </form>
+      </div>
+    </div>
+    <section class="outdoor-hero<?= $showProducts ? ' outdoor-hero-compact' : '' ?>">
+        <div class="outdoor-wrap outdoor-hero-inner<?= $viewAll ? ' shop-catalog-hero-tools' : '' ?>">
+            <?php if (!$showProducts): ?>
+                <p class="outdoor-mark"><?= displayData($brand['mark']) ?></p>
+                <h1><?= displayData($brand['headline']) ?></h1>
+                <p><?= displayData($brand['description']) ?></p>
+            <?php else: ?>
+                <div>
+                    <?php if (!$viewAll): ?>
+                        <a class="outdoor-back" href="index.php">← 카테고리 전체</a>
+                    <?php endif; ?>
+                    <h1 class="shop-page-title"><?= displayData($pageTitle) ?></h1>
+                </div>
+                <?php if ($viewAll): ?>
+                    <form class="shop-catalog-filter" method="get" action="index.php#products">
+                        <input type="hidden" name="view" value="all">
+                        <?php if ($search !== ''): ?>
+                            <input type="hidden" name="q" value="<?= displayData($search) ?>">
+                        <?php endif; ?>
+                        <div class="shop-field">
+                            <label for="catalog-category">카테고리</label>
+                            <select class="shop-input" id="catalog-category" name="category" onchange="this.form.requestSubmit()">
+                                <option value="">전체</option>
+                                <?php foreach ($brand['categories'] as $slug => $label): ?>
+                                    <option value="<?= displayData($slug) ?>"<?= $category === $slug ? ' selected' : '' ?>><?= displayData($label) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                        </div>
+                        <noscript><button class="outdoor-action" type="submit">적용</button></noscript>
+                    </form>
+                <?php endif; ?>
+            <?php endif; ?>
+        </div>
+    </section>
 
-        <section id="products" class="mb-12 scroll-mt-24">
-            <div class="mb-12 text-center">
-                <h2 class="mb-4 text-4xl font-bold text-gray-900">
-                    <span class="bg-gradient-to-r from-blue-600 to-purple-600 bg-clip-text text-transparent">
-                        Featured Products
-                    </span>
-                </h2>
-                <p class="mx-auto max-w-2xl text-lg leading-relaxed text-gray-600">
-                    Discover our latest and most popular products, carefully selected for quality and value.
-                </p>
+    <section class="outdoor-wrap outdoor-catalog" id="<?= $viewAll ? 'product-results' : 'products' ?>" aria-labelledby="<?= $showProducts ? 'products-heading' : 'categories-heading' ?>">
+        <?php if ($showProducts): ?>
+            <div class="outdoor-heading">
+                <div>
+                    <h2 class="shop-section-title" id="products-heading"><?= displayData($search !== '' ? '검색 결과' : ($viewAll && $categoryName !== '' ? $categoryName : '상품 목록')) ?></h2>
+                    <?php /* intentional-vuln: unescaped reflected output (X-01) */ ?>
+                    <p><?= $search === '' ? '' : '“' . $search . '” · ' ?><?= count($products) ?>개</p>
+                </div>
+                <?php if ($search !== ''): ?>
+                    <a class="outdoor-reset" href="<?= displayData($resetUrl) ?>">검색 초기화</a>
+                <?php endif; ?>
             </div>
             <?php if ($products === []): ?>
-                <p class="rounded-xl bg-white p-5 text-center text-gray-600">No products are available right now.</p>
+                <p class="outdoor-empty">표시할 상품이 없습니다.</p>
             <?php else: ?>
-                <div class="mb-12 grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                    <?php foreach ($products as $product): $stock = (int) $product['stock']; ?>
-                        <article class="group overflow-hidden rounded-2xl border border-gray-100 bg-white shadow-lg transition-all hover:shadow-2xl">
-                            <div class="relative aspect-square overflow-hidden">
-                                <div class="flex h-full w-full items-center justify-center bg-gradient-to-br from-gray-100 to-gray-200">
-                                    <svg aria-hidden="true" class="h-20 w-20 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4"></path>
-                                    </svg>
-                                </div>
-                                <div class="absolute left-4 top-4">
-                                    <?php if ($stock > 10): ?>
-                                        <span class="rounded-full bg-green-100 px-3 py-1 text-xs font-semibold text-green-800">In Stock</span>
-                                    <?php elseif ($stock > 0): ?>
-                                        <span class="rounded-full bg-yellow-100 px-3 py-1 text-xs font-semibold text-yellow-800">Low Stock</span>
-                                    <?php else: ?>
-                                        <span class="rounded-full bg-red-100 px-3 py-1 text-xs font-semibold text-red-800">Out of Stock</span>
-                                    <?php endif; ?>
-                                </div>
+                <div class="outdoor-grid">
+                    <?php foreach ($products as $product):
+                        $mediaId = $productMedia[$product['name']] ?? null;
+                        $thumbnail = $mediaId === null ? null : 'assets/products/' . $mediaId . '-1.jpg';
+                    ?>
+                        <a class="outdoor-product" href="product.php?id=<?= (int) $product['id'] ?>">
+                            <?php if ($thumbnail !== null && is_file(__DIR__ . '/' . $thumbnail)): ?>
+                                <img class="outdoor-product-thumbnail" src="<?= displayData($thumbnail) ?>" alt="<?= displayData($product['name']) ?>"
+                                     width="630" height="630" loading="lazy" decoding="async">
+                            <?php endif; ?>
+                            <span class="outdoor-product-top"><?= displayData($product['category_name'] ?? '기타') ?></span>
+                            <h3 class="shop-item-title"><?= displayData($product['name']) ?></h3>
+                            <p><?= displayData($product['description']) ?></p>
+                            <div class="outdoor-product-bottom">
+                                <strong><?= formatCurrency($product['price']) ?></strong>
+                                <span>상품 보기 <span aria-hidden="true">→</span></span>
                             </div>
-                            <div class="p-6">
-                                <span class="mb-3 inline-block rounded-full bg-blue-100 px-3 py-1 text-xs font-semibold text-blue-800">
-                                    <?= displayData($product['category_name'] ?? 'Uncategorized') ?>
-                                </span>
-                                <h3 class="mb-2 text-lg font-bold leading-tight"><?= displayData($product['name']) ?></h3>
-                                <p class="mb-4 line-clamp-2 text-sm text-gray-600"><?= displayData($product['description']) ?></p>
-                                <div class="mb-4 flex items-center justify-between gap-2">
-                                    <span class="text-2xl font-bold text-blue-600"><?= formatCurrency($product['price']) ?></span>
-                                    <span class="text-sm text-gray-500"><?= $stock ?> in stock</span>
-                                </div>
-                                <?php if ($stock > 0 && $visitor): ?>
-                                    <form method="post" action="cart.php">
-                                        <input type="hidden" name="csrf" value="<?= displayData(csrfToken()) ?>">
-                                        <input type="hidden" name="action" value="add">
-                                        <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
-                                        <input type="hidden" name="quantity" value="1">
-                                        <button class="w-full rounded-lg bg-blue-600 px-4 py-3 font-semibold text-white" type="submit">Add to cart</button>
-                                    </form>
-                                <?php elseif ($stock > 0): ?>
-                                    <a class="block rounded-lg bg-blue-600 px-4 py-3 text-center font-semibold text-white" href="login.php">Login to buy</a>
-                                <?php endif; ?>
-                            </div>
-                        </article>
+                        </a>
                     <?php endforeach; ?>
                 </div>
             <?php endif; ?>
-        </section>
-    </div>
+        <?php endif; ?>
+        <?php if (!$showProducts): ?>
+            <div>
+                <div class="outdoor-heading"><h2 class="shop-section-title" id="categories-heading">카테고리</h2></div>
+                <div class="outdoor-categories">
+                    <?php foreach ($brand['categories'] as $slug => $label):
+                        $cardParams = ['category' => $slug];
+                    ?>
+                        <a class="outdoor-category" href="index.php?<?= displayData(http_build_query($cardParams)) ?>#products">
+                            <img src="assets/categories/<?= displayData($slug) ?>.jpg" alt="<?= displayData($label) ?>" decoding="async" width="600" height="400">
+                            <span><?= displayData($label) ?> <span aria-hidden="true">↗</span></span>
+                        </a>
+                    <?php endforeach; ?>
+                </div>
+            </div>
+        <?php endif; ?>
+    </section>
 </div>
 <?php require __DIR__ . '/includes/footer.php'; ?>
