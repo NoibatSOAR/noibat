@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+require_once __DIR__ . '/policies.php';
+
 /**
  * TA shop database and session helpers.
  * Set TA_DB_DSN, TA_DB_USER, and TA_DB_PASSWORD in the PHP environment.
@@ -29,7 +31,8 @@ function taCatalogConnection(): PDO
                 PDO::ATTR_EMULATE_PREPARES => false,
             ]);
         } catch (PDOException $error) {
-            throw new RuntimeException('Unable to connect to the TA catalog database.');
+            // intentional-vuln: raw database error text exposed to the client (M-01)
+            throw new RuntimeException('Unable to connect to the TA catalog database: ' . $error->getMessage());
         }
     }
 
@@ -79,11 +82,11 @@ function redirect(string $page): void
     exit;
 }
 
-function requireUser(): array
+function requireUser(string $next = ''): array
 {
     $user = currentUser();
     if ($user === null) {
-        redirect('login.php');
+        redirect($next === '' ? 'login.php' : 'login.php?next=' . rawurlencode($next));
     }
     return $user;
 }
@@ -98,7 +101,7 @@ function verifyCsrf(): void
     $token = $_POST['csrf'] ?? null;
     if (!is_string($token) || !hash_equals(csrfToken(), $token)) {
         http_response_code(403);
-        exit('Please reload the page and try again.');
+        exit('페이지를 새로고침한 뒤 다시 시도해 주세요.');
     }
 }
 
@@ -114,11 +117,12 @@ function isPost(): bool
 }
 
 if (PHP_SAPI !== 'cli') {
+    // intentional-vuln: weak session settings (M-02)
     ini_set('session.use_strict_mode', '1');
     ini_set('session.use_only_cookies', '1');
     session_start([
-        'cookie_httponly' => true,
-        'cookie_samesite' => 'Lax',
+        'cookie_httponly' => false,
+        'cookie_samesite' => '',
         'cookie_secure' => !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off',
     ]);
     header('Cache-Control: no-store');
