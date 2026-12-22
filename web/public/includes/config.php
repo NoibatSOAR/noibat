@@ -31,7 +31,7 @@ function taCatalogConnection(): PDO
                 PDO::ATTR_EMULATE_PREPARES => false,
             ]);
         } catch (PDOException $error) {
-            // intentional-vuln: raw database error text exposed to the client (M-01)
+            // intentional-vuln: raw database error text exposed to the client
             throw new RuntimeException('Unable to connect to the TA catalog database: ' . $error->getMessage());
         }
     }
@@ -117,7 +117,9 @@ function isPost(): bool
 }
 
 if (PHP_SAPI !== 'cli') {
-    // intentional-vuln: weak session settings (M-02)
+    // intentional-vuln: PHP error text is sent to the client regardless of server settings
+    ini_set('display_errors', '1');
+    // intentional-vuln: weak session settings
     ini_set('session.use_strict_mode', '1');
     ini_set('session.use_only_cookies', '1');
     session_start([
