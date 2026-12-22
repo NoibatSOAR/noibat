@@ -1,0 +1,244 @@
+<!-- Noibat Wazuh 탐지 룰 (local_rules.xml)
+     넣는 곳: Wazuh 관리 서버의 /var/ossec/etc/rules/local_rules.xml
+     번호 체계, 룰 표, 넣는 방법은 같은 폴더의 README.md에 있다.
+     공개 저장소라서 이 룰들은 실습 서버와 한 줄이 다르다: 102004의 owner 계정 이름(OWNER_ACCOUNT). -->
+<!-- Noibat 메신저 socket.log 룰
+     번호: 10 + 대역(메신저 2) + 로그 종류(socket.log 0) + 순번(00 묶음, 01~49 한 줄 판단, 50~99 횟수 판단)
+     JSON의 user 칸은 Wazuh 정적 필드 dstuser로 들어온다. 설명문은 $(dstuser), 경보는 data.dstuser.
+     level과 102050의 횟수·시간은 제안값이다(테스트 결과를 보고 다시 맞춘다). -->
+<group name="noibat,messenger,">
+
+  <!-- 묶음: 메신저 소켓 로그 전부. level 0이라 경보는 만들지 않음 -->
+  <rule id="102000" level="0">
+    <decoded_as>json</decoded_as>
+    <location>noibat-messenger/socket.log</location>
+    <description>Noibat 메신저 소켓 로그</description>
+  </rule>
+
+  <rule id="102001" level="5">
+    <if_sid>102000</if_sid>
+    <field name="event">^connect_no_token$</field>
+    <description>메신저: 로그인 없는 연결이 $(op) 요청 ($(src_ip))</description>
+  </rule>
+
+  <rule id="102002" level="10">
+    <if_sid>102000</if_sid>
+    <field name="event">^history_not_member$</field>
+    <description>메신저: 구성원이 아닌 방 $(room)의 기록 요청 (계정 $(dstuser), 주소 $(src_ip), 내준 대화 $(returned)건)</description>
+  </rule>
+
+  <rule id="102003" level="10">
+    <if_sid>102000</if_sid>
+    <field name="event">^sender_mismatch$</field>
+    <description>메신저: 방 $(room)에서 보낸 사람 위조 (실제 $(actual), 적힌 이름 $(claimed))</description>
+  </rule>
+
+  <!-- 같은 주소의 102002가 60초 안에 5번. 앞선 사건 가운데 지금 줄과 방이 다른 것만 센다 -->
+  <rule id="102050" level="12" frequency="5" timeframe="60">
+    <if_matched_sid>102002</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <not_same_field>room</not_same_field>
+    <description>메신저: 방 번호 대입 의심 ($(src_ip))</description>
+  </rule>
+
+</group>
+
+<!-- Noibat Snort 3 경보 룰 (alert_json)
+     번호: 10 + 대역(관제 3) + 로그 종류(Snort 경보 0) + 순번(00 묶음, 01~49 한 줄 판단)
+     칸 이름은 Snort가 쓴 JSON 그대로 들어온다(logtest로 확인): src_addr, dst_addr, dst_port, gid, sid, rule, msg.
+     action 칸은 Wazuh의 정해진 칸(action)으로 들어온다. 값은 allow(경보만), drop(그 패킷을 버림), reset(연결을 끊음) 셋이다.
+     시각은 Wazuh 경보 시각을 쓴다. Snort의 timestamp 칸은 쓰지 않는다.
+     Snort 경보 파일의 경로가 바뀌어도 되도록 묶음 룰은 경로 대신 rule 칸의 모양으로 가린다.
+     설명문 끝의 "처리"는 Snort의 처리 결과(action)다.
+     level은 제안값이다(테스트 결과를 보고 다시 맞춘다). -->
+<group name="noibat,snort,">
+
+  <!-- 묶음: Snort 3 alert_json 전부. level 0이라 경보는 만들지 않음 -->
+  <rule id="103000" level="0">
+    <decoded_as>json</decoded_as>
+    <field name="rule">^\d+:\d+:\d+$</field>
+    <field name="gid">^\d+$</field>
+    <description>Noibat Snort 3 경보</description>
+  </rule>
+
+  <!-- 직접 만든 Snort 룰 세 개(gid 1, sid 1000010~1000012): 웹 서버에서 DB로 가는 SQL 삽입 -->
+  <rule id="103001" level="10">
+    <if_sid>103000</if_sid>
+    <field name="gid">^1$</field>
+    <field name="sid">^1000010$|^1000011$|^1000012$</field>
+    <description>Snort: SQL 삽입 - $(msg) ($(src_addr) → $(dst_addr):$(dst_port), 처리 $(action))</description>
+  </rule>
+
+  <!-- Snort 내장 포트 스캔 탐지(gid 122). 스캔이 길면 90초마다 다시 온다. dst_port는 뜻이 없어 설명문에 넣지 않음 -->
+  <rule id="103002" level="6">
+    <if_sid>103000</if_sid>
+    <field name="gid">^122$</field>
+    <description>Snort: 포트 스캔 - $(msg) ($(src_addr) → $(dst_addr), 처리 $(action))</description>
+  </rule>
+
+  <!-- 스캔 도구가 만드는 비정상 TCP 신호(gid 116의 400·401·420·421·423).
+       같은 패킷에 함께 걸리는 116:422는 여기 넣지 않았다 -->
+  <rule id="103004" level="6">
+    <if_sid>103000</if_sid>
+    <field name="gid">^116$</field>
+    <field name="sid">^400$|^401$|^420$|^421$|^423$</field>
+    <description>Snort: 스캔 도구의 TCP 신호 - $(msg) ($(src_addr) → $(dst_addr):$(dst_port), 처리 $(action))</description>
+  </rule>
+
+  <!-- 위에 해당하지 않는 나머지 Snort 경보. 형제 룰은 level 높은 것부터 보므로 맨 마지막에 걸린다 -->
+  <rule id="103003" level="3">
+    <if_sid>103000</if_sid>
+    <field name="gid">^\d+$</field>
+    <description>Snort: 그 밖의 경보 $(rule) - $(msg) ($(src_addr) → $(dst_addr):$(dst_port), 처리 $(action))</description>
+  </rule>
+
+  <!-- 순서를 어긴 TCP 연결(gid 129). 연결이 다시 맺어질 때 정상 통신에서도 나온다(실습 기록에서 확인).
+       103003과 level이 같아 어느 쪽이 먼저 걸릴지 정해지지 않으므로 103003의 자식으로 두어 가른다 -->
+  <rule id="103005" level="3">
+    <if_sid>103003</if_sid>
+    <field name="gid">^129$</field>
+    <description>Snort: TCP 연결 순서 이상(정상 통신에서도 나옴) - $(msg) ($(src_addr):$(src_port) → $(dst_addr):$(dst_port), 처리 $(action))</description>
+  </rule>
+
+</group>
+<!-- Noibat 메신저 owner 계정 로그인 룰
+     번호: 메신저 socket.log의 한 줄 판단 다섯째(102004). 묶음 102000은 앞쪽 메신저 묶음에 있다.
+     로그인 줄에는 역할 칸이 없어서 계정 이름으로 본다. 저장소에는 계정 이름을 자리 표시 OWNER_ACCOUNT로 적었다. 서버에 넣을 때 실제 owner 계정 이름으로 바꾼다.
+     알리기만 하고 엔진에는 넘기지 않는다. level은 제안값이다. -->
+<group name="noibat,messenger,">
+
+  <rule id="102004" level="5">
+    <if_sid>102000</if_sid>
+    <field name="event">^login_ok$</field>
+    <user>^OWNER_ACCOUNT$</user>
+    <description>메신저: owner 계정 로그인 ($(dstuser), 주소 $(src_ip), 방식 $(method))</description>
+    <group>authentication_success,</group>
+  </rule>
+
+</group>
+<!-- Noibat 쇼핑몰 관리자 로그인 룰
+     번호: 10 + 대역(AWS 0) + 로그 종류(Apache 접근 로그 1) + 순번(01~49 한 줄 판단, 50~99 횟수 판단)
+     쇼핑몰 웹 서버의 /var/log/apache2/access.log를 Wazuh 기본 디코더가 읽고, 응답이 4xx인 줄은 기본 룰 31101이 된다. 그 아래에 붙인다.
+     /admin/login.php는 비밀번호가 틀리면 401, 폼의 확인 값(csrf)이 없거나 틀리면 403을 돌려준다. 둘 다 센다.
+     level, 횟수, 시간은 제안값이다. -->
+<group name="noibat,shop,">
+
+  <rule id="100101" level="5">
+    <if_sid>31101</if_sid>
+    <url>^/admin/login.php</url>
+    <id>^401|^403</id>
+    <description>쇼핑몰: 관리자 로그인 거절 (응답 $(id), 주소 $(srcip))</description>
+    <group>authentication_failed,</group>
+  </rule>
+
+  <!-- 같은 주소의 100101이 120초 안에 5번 -->
+  <rule id="100150" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>100101</if_matched_sid>
+    <same_srcip />
+    <description>쇼핑몰: 관리자 로그인 거절 반복 ($(srcip))</description>
+    <group>authentication_failures,</group>
+  </rule>
+
+</group>
+<!-- Noibat 웹 방화벽 룰
+     번호: 10 + 대역(AWS 0) + 로그 종류(웹 방화벽 0) + 순번(01~49 한 줄 판단, 50~99 횟수 판단)
+     쇼핑몰 웹 서버의 /var/log/apache2/error.log를 Wazuh 기본 디코더(apache-errorlog)가 읽는다. 새 디코더는 없다.
+       "ModSecurity: Warning" 줄은 기본 룰 30401(level 0), "ModSecurity: Access denied ... with code 403" 줄은 30411(level 7)이 된다.
+       출발지는 기본 디코더가 "[client 주소] ModSecurity:" 에서 srcip로 뽑는다.
+     CRS는 요청의 점수가 임계값(기본 5)을 넘으면 최종 판단 규칙 949110을 요청마다 한 번 남긴다.
+       탐지 전용: "Warning. ... [id "949110"]"                               -> 100001
+       차단:      "Access denied with code 403 (phase 2). ... [id "949110"]" -> 100002
+     같은 요청에 980130(공격 종류별 점수)이 한 줄 더 남는다. 기록만 한다 -> 100003
+     요청 값에 든 따옴표는 ModSecurity가 \x22 나 \" 로 바꿔 적으므로, 따옴표까지 맞추면 요청 값으로 이 룰을 속이지 못한다(실제 줄로 확인).
+     요청 식별자는 칸으로 뽑지 않는다. 엔진이 경보의 full_log에 있는 [unique_id "..."] 를 읽는다(요청에 Referer가 있으면 그 뒤에 ", referer: ..."가 더 붙는다).
+     같은 주소의 반복을 세는 룰은 두지 않았다. 횟수는 엔진이 요청 식별자로 센다.
+     level은 제안값이다. -->
+<group name="noibat,waf,">
+
+  <rule id="100001" level="6">
+    <if_sid>30401</if_sid>
+    <match>[id "949110"]</match>
+    <description>웹 방화벽: 공격으로 판단한 요청, 막지 않음 (주소 $(srcip))</description>
+    <group>attack,</group>
+  </rule>
+
+  <rule id="100002" level="7">
+    <if_sid>30411</if_sid>
+    <match>[id "949110"]</match>
+    <description>웹 방화벽: 공격으로 판단한 요청을 막음 (주소 $(srcip))</description>
+    <group>attack,access_denied,</group>
+  </rule>
+
+  <rule id="100003" level="3">
+    <if_sid>30401</if_sid>
+    <match>[id "980130"]</match>
+    <description>웹 방화벽: 요청의 공격 종류별 점수 (주소 $(srcip))</description>
+  </rule>
+
+</group>
+<!-- Noibat 메신저 정지 해제 룰
+     번호: 메신저 socket.log의 한 줄 판단 여섯째·일곱째(102005, 102006). 묶음 102000은 앞쪽 메신저 묶음에 있다.
+     메신저는 계정 상태가 바뀔 때 set_status 줄을 남긴다. status가 active면 정지가 풀린 것이다.
+       관리자 화면에서 풀면 user 칸에 푼 사람이 들어온다(Wazuh에서는 dstuser)  -> 102005
+       엔진이 풀면 actor 칸이 engine이고 user는 null이다                        -> 102006
+     가입 승인은 approve 줄이라 이 룰에 걸리지 않는다. 정지(status가 disabled)도 걸리지 않는다.
+     102005는 엔진으로 넘긴다(엔진이 정지한 계정을 화면에서 푼 것을 알아채는 길). 102006은 기록만 한다.
+     level은 제안값이다. -->
+<group name="noibat,messenger,">
+
+  <rule id="102005" level="10">
+    <if_sid>102000</if_sid>
+    <field name="event">^set_status$</field>
+    <status>^active$</status>
+    <description>메신저: 관리자 화면에서 정지 해제 (대상 $(target), 푼 사람 $(dstuser), 주소 $(src_ip))</description>
+  </rule>
+
+  <rule id="102006" level="3">
+    <if_sid>102005</if_sid>
+    <field name="actor">^engine$</field>
+    <description>메신저: 엔진이 정지 해제 (대상 $(target))</description>
+  </rule>
+
+</group>
+<!-- Noibat snort3 서비스 상태 룰
+     번호: 10 + 대역(관제 3) + 로그 종류(snort3 서비스 상태 1) + 순번(00 묶음, 01~49 한 줄 판단)
+     Snort 서버의 journald를 Wazuh 에이전트가 읽는다. systemd 줄과 noibat-inline 줄 두 가지다.
+     systemd 줄은 Wazuh 기본 룰 40700(level 0)에 먼저 걸리므로 그 자식으로 둔다.
+     Snort가 멈추면 구역 사이 통신이 끊긴다(자동으로 우회하지 않음). 검사 없이 통과하는 것은 사람이 원복 스크립트를 돌린 때(103104)뿐이다.
+     모두 엔진으로 넘기지 않는다. level은 제안값이다(테스트 결과를 보고 다시 맞춘다). -->
+<group name="noibat,snort_service,">
+
+  <!-- 묶음: snort3.service에 대한 systemd 줄 전부. 리로드(Reloading, Reloaded)와 Consumed 같은 줄은 여기서 끝나고 경보가 없다 -->
+  <rule id="103100" level="0">
+    <if_sid>40700</if_sid>
+    <match>snort3.service</match>
+    <description>Noibat snort3 서비스 기록</description>
+  </rule>
+
+  <rule id="103101" level="7">
+    <if_sid>103100</if_sid>
+    <match>^Stopped snort3.service</match>
+    <description>Snort 서비스: 멈춤 (구역 사이 통신이 끊김)</description>
+  </rule>
+
+  <rule id="103102" level="3">
+    <if_sid>103100</if_sid>
+    <match>^Started snort3.service</match>
+    <description>Snort 서비스: 시작됨</description>
+  </rule>
+
+  <!-- 사람이 멈춘 것이 아니라 죽은 경우. 이때는 Stopped 줄이 없을 수 있다. 한 번 죽을 때 한 줄 나온다 -->
+  <rule id="103103" level="10">
+    <if_sid>103100</if_sid>
+    <match>^snort3.service: Failed with result</match>
+    <description>Snort 서비스: 비정상 종료 (구역 사이 통신이 끊김, 3초 뒤 자동 재시작)</description>
+  </rule>
+
+  <!-- 원복 스크립트가 logger로 남기는 줄. systemd 줄이 아니라서 묶음 밖에 둔다 -->
+  <rule id="103104" level="12">
+    <program_name>^noibat-inline$</program_name>
+    <match>^ROLLBACK</match>
+    <description>Snort 우회: 원복 스크립트로 브리지 전환, 검사 없이 통과하는 상태</description>
+  </rule>
+
+</group>
