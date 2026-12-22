@@ -3,12 +3,17 @@
 declare(strict_types=1);
 require_once __DIR__ . '/includes/shop.php';
 
-$user = requireUser('account');
-$isAdmin = isShopAdmin((int) $user['id']);
 if (($_GET['admin'] ?? null) === '1') {
-    if (!$isAdmin) {
+    $admin = currentUser();
+    if ($admin === null) {
+        redirect('admin/login.php');
+    }
+    if (!isShopAdmin((int) $admin['id'])) {
         http_response_code(403);
         exit('관리자 권한이 필요합니다.');
+    }
+    if (($_SESSION['admin_login'] ?? null) !== true) {
+        redirect('admin/login.php');
     }
     $productCount = (int) dbQuery("SELECT COUNT(*) FROM products WHERE status = 'active'")->fetchColumn();
     $pendingOrderCount = (int) dbQuery("SELECT COUNT(*) FROM orders WHERE status = 'pending'")->fetchColumn();
@@ -27,6 +32,8 @@ if (($_GET['admin'] ?? null) === '1') {
     require __DIR__ . '/includes/footer.php';
     return;
 }
+$user = requireUser('account');
+$isAdmin = isShopAdmin((int) $user['id']);
 $name = $user['full_name'] ?? '';
 $shipping = profileShipping($user['address'] ?? '');
 $address = $shipping['address'];
