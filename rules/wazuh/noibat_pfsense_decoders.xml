@@ -1,0 +1,88 @@
+<!--
+  Noibat: pfSense 방화벽 로그(filterlog) 디코더
+  두는 곳: Wazuh 관리 서버의 /var/ossec/etc/decoders/noibat_pfsense_decoders.xml (wazuh:wazuh, 0660)
+  지우면 원래대로 돌아간다. OpenVPN 디코더와는 앞머리가 달라 서로 겹치지 않는다.
+
+  왜 필요한가
+    pfSense는 "Dec 22 14:35:58 filterlog[24372]: 1,135,,..." 모양으로 보낸다. 날짜 뒤에 호스트 이름이 없고
+    프로그램 이름에 [번호]가 붙어 있어서 Wazuh가 프로그램 이름을 뽑지 못한다. 기본 pf 디코더는 프로그램 이름으로
+    걸기 때문에 붙지 않는다. 이때 본문은 "filterlog[24372]: 1,135,,..." 그대로 넘어오므로 그 앞머리로 건다.
+    pfSense가 호스트 이름을 붙여 보내도록 바뀌면 이 디코더가 아니라 기본 pf 디코더가 붙는다.
+
+  뽑는 칸
+    id            pfSense 규칙의 추적 번호(tracker). 어느 규칙에 걸렸는지 pfSense에서 찾을 때 쓴다
+    fw_interface  줄이 찍힌 pfSense 인터페이스 이름 (예: em0, ovpns1)
+    action        block | pass
+    fw_direction  in | out
+    protocol, srcip, dstip
+    srcport, dstport  tcp와 udp에만 있다. igmp 같은 것에는 없다
+
+  읽는 줄: IPv4(tcp, udp, igmp의 실제 줄로 확인).
+  IPv6는 칸 순서가 달라 칸을 뽑지 않는다(실제 줄이 나오면 더한다).
+
+  자식 둘은 이름이 같아야 한다. 이름이 같으면 Wazuh가 앞의 것을 읽은 뒤 다음 것도 이어서 읽는다.
+  포트가 없는 줄에서는 둘째만 안 맞고 첫째가 뽑은 칸은 남는다.
+-->
+
+<decoder name="noibat-pfsense-fw">
+  <prematch type="pcre2">^filterlog\[\d+\]: \d+,</prematch>
+</decoder>
+
+<decoder name="noibat-pfsense-fw-fields">
+  <parent>noibat-pfsense-fw</parent>
+  <regex type="pcre2">^filterlog\[\d+\]: \d+,\d*,[^,]*,(\d+),([^,]+),[^,]*,([a-z]+),([a-z]+),4,(?:[^,]*,){7}([^,]+),\d+,(\d+\.\d+\.\d+\.\d+),(\d+\.\d+\.\d+\.\d+)(?:,|$)</regex>
+  <order>id, fw_interface, action, fw_direction, protocol, srcip, dstip</order>
+</decoder>
+
+<decoder name="noibat-pfsense-fw-fields">
+  <parent>noibat-pfsense-fw</parent>
+  <regex type="pcre2">^filterlog\[\d+\]: (?:[^,]*,){8}4,(?:[^,]*,){7}(?:tcp|udp),\d+,[\d.]+,[\d.]+,(\d+),(\d+),</regex>
+  <order>srcport, dstport</order>
+</decoder>
+
+<!--
+  pfSense 관리 화면(webConfigurator) 로그 디코더
+
+  읽는 줄
+    (아래의 계정과 주소는 예시 값으로 바꿨다)
+    로그인 결과  php[49722]: /index.php: Successful login for user 'user01' from: 203.0.113.10 (Local Database)
+                 php[...]: /index.php: webConfigurator authentication error for user '...' from: 203.0.113.10
+                 Session timed out, User logged out 도 같은 모양이다
+    설정 변경    php[49398]: NOTICE [Config] Configuration Change: admin@203.0.113.11 (Local Database): Firewall: Rules - saved/edited a firewall rule.
+                 사람이 아니라 pfSense 스스로 바꾼 것은 "(system): ..." 모양이고 주소가 없다
+
+  뽑는 칸
+    gui_event   Successful login | webConfigurator authentication error | User logged out | Session timed out | Configuration Change
+    dstuser     계정
+    srcip       관리 화면에 접속한 주소
+    gui_change  무엇을 바꿨는지(설정 변경 줄에만)
+
+  주소 뒤의 [...]는 접속한 쪽이 요청에 적어 보낸 값(X-Forwarded-For)이라 믿을 수 없어서 버린다.
+  실패 줄의 계정에서는 pfSense가 따옴표와 쌍점을 _로 바꾸므로 계정 이름으로 줄을 속일 수 없다.
+  로그인 결과 줄은 pfSense의 sshguard도 같은 영어 문구로 읽는다(pfSense 소스 util.inc의 log_auth_event).
+-->
+
+<decoder name="noibat-pfsense-gui">
+  <prematch type="pcre2">^php\[\d+\]: (?:/[^:]*: (?:Successful login|webConfigurator authentication error|User logged out|Session timed out) for user '|[A-Z]+ \[Config\] Configuration Change: )</prematch>
+</decoder>
+
+<decoder name="noibat-pfsense-gui-auth">
+  <parent>noibat-pfsense-gui</parent>
+  <prematch type="pcre2">^php\[\d+\]: /</prematch>
+  <regex type="pcre2">^php\[\d+\]: /[^:]*: ([A-Za-z ]+) for user '([^']*)' from: ([0-9a-fA-F.:]+)(?:[\[ ].*)?$</regex>
+  <order>gui_event, dstuser, srcip</order>
+</decoder>
+
+<decoder name="noibat-pfsense-gui-config">
+  <parent>noibat-pfsense-gui</parent>
+  <prematch type="pcre2">^php\[\d+\]: [A-Z]+ \[Config\] Configuration Change: [^@:]+@</prematch>
+  <regex type="pcre2">^php\[\d+\]: [A-Z]+ \[Config\] (Configuration Change): ([^@:]+)@([0-9a-fA-F.:]+?)(?:\[[^\]]*\])?(?: \([^)]*\))?: (.*)$</regex>
+  <order>gui_event, dstuser, srcip, gui_change</order>
+</decoder>
+
+<decoder name="noibat-pfsense-gui-system">
+  <parent>noibat-pfsense-gui</parent>
+  <prematch type="pcre2">^php\[\d+\]: [A-Z]+ \[Config\] Configuration Change: [^@:]+: </prematch>
+  <regex type="pcre2">^php\[\d+\]: [A-Z]+ \[Config\] (Configuration Change): ([^@:]+): (.*)$</regex>
+  <order>gui_event, dstuser, gui_change</order>
+</decoder>

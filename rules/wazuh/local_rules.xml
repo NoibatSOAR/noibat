@@ -1,7 +1,8 @@
 <!-- Noibat Wazuh 탐지 룰 (local_rules.xml)
      넣는 곳: Wazuh 관리 서버의 /var/ossec/etc/rules/local_rules.xml
      번호 체계, 룰 표, 넣는 방법은 같은 폴더의 README.md에 있다.
-     공개 저장소라서 이 룰들은 실습 서버와 한 줄이 다르다: 102004의 owner 계정 이름(OWNER_ACCOUNT). -->
+     공개 저장소라서 실습 서버의 파일과 룰 두 개가 다르다: 102004의 owner 계정 이름(OWNER_ACCOUNT)과
+     103202의 네트워크 대역(예시 대역). -->
 <!-- Noibat 메신저 socket.log 룰
      번호: 10 + 대역(메신저 2) + 로그 종류(socket.log 0) + 순번(00 묶음, 01~49 한 줄 판단, 50~99 횟수 판단)
      JSON의 user 칸은 Wazuh 정적 필드 dstuser로 들어온다. 설명문은 $(dstuser), 경보는 data.dstuser.
@@ -98,6 +99,69 @@
     <if_sid>103003</if_sid>
     <field name="gid">^129$</field>
     <description>Snort: TCP 연결 순서 이상(정상 통신에서도 나옴) - $(msg) ($(src_addr):$(src_port) → $(dst_addr):$(dst_port), 처리 $(action))</description>
+  </rule>
+
+</group>
+<!-- Noibat pfSense OpenVPN 룰
+     번호: 10 + 대역(VPN 4) + 로그 종류(OpenVPN 인증 0) + 순번(00 묶음, 01~49 한 줄 판단, 50~99 횟수 판단)
+     디코더 noibat_openvpn_decoders.xml이 붙인 칸을 본다: dstuser(계정), vpn_event, srcip.
+     로그인 결과 줄에는 출발지 주소가 없다. 그래서 반복 실패는 "같은 주소"가 아니라 "같은 계정"으로 센다.
+     주소는 로그인 결과 바로 앞의 접속 시도 줄(104005)에 남는다.
+     level, 횟수, 시간은 제안값이다(테스트 결과를 보고 다시 맞춘다). -->
+<group name="noibat,openvpn,">
+
+  <!-- 묶음: [OpenVPN] 표시가 있는 pfSense 줄 전부. level 0이라 경보는 만들지 않음. connecting 줄은 여기서 끝난다 -->
+  <rule id="104000" level="0">
+    <decoded_as>noibat-openvpn</decoded_as>
+    <description>Noibat pfSense OpenVPN 기록</description>
+  </rule>
+
+  <rule id="104001" level="3">
+    <if_sid>104000</if_sid>
+    <field name="vpn_event">^authenticated$</field>
+    <description>OpenVPN: 로그인 성공 - $(dstuser)</description>
+    <group>authentication_success,</group>
+  </rule>
+
+  <rule id="104002" level="5">
+    <if_sid>104000</if_sid>
+    <field name="vpn_event">^could not authenticate$</field>
+    <description>OpenVPN: 로그인 실패 - $(dstuser)</description>
+    <group>authentication_failed,</group>
+  </rule>
+
+  <rule id="104003" level="3">
+    <if_sid>104000</if_sid>
+    <field name="vpn_event">^connected$</field>
+    <description>OpenVPN: 연결됨 - $(dstuser) ($(srcip))</description>
+  </rule>
+
+  <rule id="104004" level="3">
+    <if_sid>104000</if_sid>
+    <field name="vpn_event">^disconnected$</field>
+    <description>OpenVPN: 연결 끊김 - $(dstuser) ($(srcip))</description>
+  </rule>
+
+  <!-- 접속 시도: 로그인 성공과 실패 모두 앞에 나오는 줄. 성공의 표시가 아니다. 실패한 로그인의 출발지 주소가 여기에만 남는다 -->
+  <rule id="104005" level="3">
+    <decoded_as>noibat-openvpn-peer</decoded_as>
+    <description>OpenVPN: 접속 시도 - $(dstuser) ($(srcip))</description>
+  </rule>
+
+  <!-- 같은 계정에 로그인 실패가 120초 안에 5번 -->
+  <rule id="104050" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>104002</if_matched_sid>
+    <same_user />
+    <description>OpenVPN: 로그인 실패 반복 - $(dstuser)</description>
+    <group>authentication_failures,</group>
+  </rule>
+
+  <!-- 104050이 난 계정이 300초 안에 로그인에 성공 -->
+  <rule id="104051" level="12" timeframe="300">
+    <if_sid>104001</if_sid>
+    <if_matched_sid>104050</if_matched_sid>
+    <same_user />
+    <description>OpenVPN: 로그인 실패 반복 뒤 성공 - $(dstuser)</description>
   </rule>
 
 </group>
@@ -239,6 +303,103 @@
     <program_name>^noibat-inline$</program_name>
     <match>^ROLLBACK</match>
     <description>Snort 우회: 원복 스크립트로 브리지 전환, 검사 없이 통과하는 상태</description>
+  </rule>
+
+</group>
+<!-- Noibat pfSense 방화벽 룰
+     번호: 10 + 대역(관제 3) + 로그 종류(방화벽 2) + 순번(00 묶음, 01~49 한 줄 판단, 50~99 횟수 판단)
+     디코더 noibat_pfsense_decoders.xml이 붙인 칸을 본다: action, srcip, dstip, dstport.
+     "같은 주소가 여러 번 막힘"은 쓰지 않는다. 우리 서버의 업데이트 확인과 VPN PC의 윈도우 방송이 평소에도
+     1분에 100번 넘게 막혀서, 정상인데도 계속 울린다(실제 줄로 확인).
+     level, 횟수, 시간은 제안값이다(테스트 결과를 보고 다시 맞춘다). 엔진에는 넘기지 않는다. -->
+<group name="noibat,pfsense_fw,">
+
+  <!-- 묶음: 방화벽 줄 전부. 통과(pass) 줄은 여기서 끝난다 -->
+  <rule id="103200" level="0">
+    <decoded_as>noibat-pfsense-fw</decoded_as>
+    <description>Noibat pfSense 방화벽 기록</description>
+  </rule>
+
+  <!-- 차단 한 건. 103250이 세는 데 쓰고, no_log라 경보로는 남지 않는다 -->
+  <rule id="103201" level="3">
+    <if_sid>103200</if_sid>
+    <action>block</action>
+    <options>no_log</options>
+    <description>방화벽: 차단 - $(srcip) → $(dstip)</description>
+    <group>noibat_fw_block,</group>
+  </rule>
+
+  <!-- VPN 접속자나 AWS 쇼핑몰 서버가 내부 서버 구역으로 가다 막힌 것.
+       저장소에는 예시 대역을 적었다. 서버에 넣을 때 실제 대역으로 바꾼다. srcip 둘은 VPN과 AWS,
+       dstip 셋은 내부 서버 구역이다 -->
+  <rule id="103202" level="5">
+    <if_sid>103201</if_sid>
+    <srcip>192.0.2.0/25</srcip>
+    <srcip>192.0.2.128/25</srcip>
+    <dstip>203.0.113.0/26</dstip>
+    <dstip>203.0.113.64/26</dstip>
+    <dstip>203.0.113.128/26</dstip>
+    <description>방화벽: VPN·AWS에서 내부 서버로 가다 막힘 - $(srcip) → $(dstip):$(dstport)</description>
+    <group>noibat_fw_block,</group>
+  </rule>
+
+  <!-- 포트 스캔: 한 주소가 한 대상의 서로 다른 포트 10개에서 60초 안에 막힘. 울린 뒤 60초는 다시 울리지 않는다 -->
+  <rule id="103250" level="10" frequency="10" timeframe="60" ignore="60">
+    <if_matched_group>noibat_fw_block</if_matched_group>
+    <same_srcip />
+    <same_dstip />
+    <different_dstport />
+    <description>방화벽: 포트 스캔으로 보임 - $(srcip) → $(dstip)</description>
+  </rule>
+
+</group>
+<!-- Noibat pfSense 관리 화면 룰
+     번호: 10 + 대역(관제 3) + 로그 종류(pfSense 관리 화면 3) + 순번(00 묶음, 01~49 한 줄 판단, 50~99 횟수 판단)
+     디코더 noibat_pfsense_decoders.xml이 붙인 칸을 본다: gui_event, gui_change, dstuser, srcip.
+     팀원의 정상 작업에도 뜨는 경보라 엔진에는 넘기지 않는다. level은 제안값이다(테스트 결과를 보고 다시 맞춘다). -->
+<group name="noibat,pfsense_gui,">
+
+  <!-- 묶음: 관리 화면 줄 전부. 로그아웃과 시간 만료는 여기서 끝난다 -->
+  <rule id="103300" level="0">
+    <decoded_as>noibat-pfsense-gui</decoded_as>
+    <description>Noibat pfSense 관리 화면 기록</description>
+  </rule>
+
+  <rule id="103301" level="3">
+    <if_sid>103300</if_sid>
+    <field name="gui_event">^Successful login$</field>
+    <description>pfSense 관리 화면: 로그인 성공 - $(dstuser), 주소 $(srcip)</description>
+    <group>authentication_success,</group>
+  </rule>
+
+  <rule id="103302" level="5">
+    <if_sid>103300</if_sid>
+    <field name="gui_event">^webConfigurator authentication error$</field>
+    <description>pfSense 관리 화면: 로그인 실패 - $(dstuser), 주소 $(srcip)</description>
+    <group>authentication_failed,</group>
+  </rule>
+
+  <rule id="103303" level="5">
+    <if_sid>103300</if_sid>
+    <field name="gui_event">^Configuration Change$</field>
+    <description>pfSense 설정 변경: $(dstuser) - $(gui_change)</description>
+    <group>config_changed,</group>
+  </rule>
+
+  <!-- 다른 탐지를 약하게 만들 수 있는 변경: 방화벽 규칙(NAT, 별칭 포함), 로그 설정, 관리 계정과 권한 -->
+  <rule id="103304" level="8">
+    <if_sid>103303</if_sid>
+    <field name="gui_change" type="pcre2">^Firewall: |^Changed system logging options|^Successfully (?:created|edited|deleted) user|^Successfully deleted users|Privilege "</field>
+    <description>pfSense 중요 설정 변경: $(dstuser) - $(gui_change)</description>
+    <group>config_changed,</group>
+  </rule>
+
+  <!-- 같은 주소의 실패 3번/10분. pfSense가 기본값에서 3~4번째 실패에 그 주소를 막으므로(sshguard) 더 크게 잡으면 못 잡는다 -->
+  <rule id="103350" level="10" frequency="3" timeframe="600">
+    <if_matched_sid>103302</if_matched_sid>
+    <same_srcip />
+    <description>pfSense 관리 화면: 로그인 실패 반복 - 주소 $(srcip)</description>
+    <group>authentication_failures,</group>
   </rule>
 
 </group>
