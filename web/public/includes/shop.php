@@ -107,7 +107,7 @@ function placeOrder(int $userId, string $address, array $quantities): string
     try {
         dbQuery('SELECT id FROM users WHERE id = ? FOR UPDATE', [$userId]);
         $items = dbQuery(
-            'SELECT p.id, p.name, p.price, p.stock, p.status
+            'SELECT p.id, p.name, p.price, p.stock, p.status, c.quantity AS cart_quantity
              FROM cart c JOIN products p ON p.id = c.product_id
              WHERE c.user_id = ? AND p.id IN (' . $products . ') ORDER BY p.id FOR UPDATE',
             array_merge([$userId], array_keys($quantities))
@@ -141,8 +141,14 @@ function placeOrder(int $userId, string $address, array $quantities): string
                 [$orderId, $item['id'], $item['name'], $item['price'], $quantity, $subtotal]
             );
             dbQuery('UPDATE products SET stock = stock - ? WHERE id = ?', [$quantity, $item['id']]);
+            // Subtract only the ordered quantity from the cart; whatever is left stays.
+            $remaining = max(0, (int) $item['cart_quantity'] - $quantity);
+            if ($remaining > 0) {
+                dbQuery('UPDATE cart SET quantity = ? WHERE user_id = ? AND product_id = ?', [$remaining, $userId, $item['id']]);
+            } else {
+                dbQuery('DELETE FROM cart WHERE user_id = ? AND product_id = ?', [$userId, $item['id']]);
+            }
         }
-        dbQuery('DELETE FROM cart WHERE user_id = ? AND product_id IN (' . $products . ')', array_merge([$userId], array_keys($quantities)));
         $db->commit();
         return $number;
     } catch (Throwable $error) {
