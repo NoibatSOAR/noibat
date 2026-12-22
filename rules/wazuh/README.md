@@ -1,14 +1,16 @@
 # Wazuh 탐지 룰
 
-Wazuh 관리 서버에 넣는 룰입니다. 실습 서버에서 돌고 있는 룰을 가져와(Wazuh 4.14.11) 공개 저장소에 둘 수 없는 값만 바꿨습니다.
+Wazuh 관리 서버에 넣는 룰과 디코더입니다. 실습 서버에서 돌고 있는 파일을 가져와(Wazuh 4.14.11) 공개 저장소에 둘 수 없는 값만 바꿨습니다.
 
 ## 파일
 
 | 파일 | 넣는 곳 | 내용 |
 |---|---|---|
-| `local_rules.xml` | `/var/ossec/etc/rules/local_rules.xml` | 탐지 룰 24개 |
+| `local_rules.xml` | `/var/ossec/etc/rules/local_rules.xml` | 탐지 룰 42개 |
+| `noibat_openvpn_decoders.xml` | `/var/ossec/etc/decoders/` | pfSense OpenVPN 로그 디코더 |
+| `noibat_pfsense_decoders.xml` | `/var/ossec/etc/decoders/` | pfSense 방화벽 로그(`filterlog`)와 관리 화면 로그 디코더 |
 
-메신저, Snort, 쇼핑몰, 웹 방화벽 로그는 Wazuh 기본 디코더로 읽으므로 따로 넣을 디코더가 없습니다.
+메신저, Snort, 쇼핑몰, 웹 방화벽 로그는 Wazuh 기본 디코더(JSON, Apache)로 읽습니다. 따로 만든 디코더는 pfSense의 OpenVPN, 방화벽, 관리 화면 셋입니다. pfSense는 기본 설정에서 호스트 이름 없이 `filterlog[번호]:`나 `php[번호]:`로 시작하는 줄을 보내서 Wazuh가 프로그램 이름을 뽑지 못하고, 기본 디코더가 붙지 않습니다.
 
 ## 룰 번호 체계
 
@@ -62,6 +64,47 @@ Snort 서버의 journald를 읽습니다. 검사가 끊긴 시간을 알기 위�
 | 103103 | 10 | 서비스가 비정상 종료됨 |
 | 103104 | 12 | 원복 스크립트로 브리지 전환. 검사 없이 통과하는 상태 (`noibat-inline` 태그의 `ROLLBACK` 줄) |
 
+### pfSense 방화벽 (1032xx)
+
+대응 엔진으로 넘기지 않습니다. IPv4 줄만 칸으로 나눕니다.
+
+| 번호 | level | 경보가 나는 때 |
+|---|---|---|
+| 103200 | 0 | 묶음. 방화벽 줄 전부 |
+| 103201 | 3 | 차단 한 건. 103250이 세는 데만 쓰고 경보로 남기지 않음(`no_log`) |
+| 103202 | 5 | VPN 접속자나 쇼핑몰 서버가 내부 서버 구역으로 가다 막힘 |
+| 103250 | 10 | 한 주소가 한 대상의 서로 다른 포트 10개에서 60초 안에 막힘(포트 스캔). 울린 뒤 60초는 쉼 |
+
+같은 주소가 막힌 횟수만으로는 경보를 내지 않습니다. 서버의 업데이트 확인과 윈도우 PC의 방송 통신이 평소에도 많이 막혀 정상 통신에서 계속 울립니다.
+
+### pfSense 관리 화면 (1033xx)
+
+pfSense 웹 관리 화면의 로그인과 설정 변경입니다. 관리자의 정상 작업에도 나는 경보라 대응 엔진으로 넘기지 않습니다.
+
+| 번호 | level | 경보가 나는 때 |
+|---|---|---|
+| 103300 | 0 | 묶음. 관리 화면 줄 전부. 로그아웃과 시간 만료는 여기서 끝남 |
+| 103301 | 3 | 로그인 성공 |
+| 103302 | 5 | 로그인 실패 |
+| 103303 | 5 | 설정 변경 |
+| 103304 | 8 | 중요한 설정 변경: 방화벽 규칙·NAT·별칭, 로그 설정, 관리 계정과 권한 |
+| 103350 | 10 | 같은 주소의 로그인 실패가 600초 안에 3번 |
+
+pfSense는 기본 설정에서 로그인을 서너 번 틀린 주소를 스스로 막습니다. 그 뒤의 시도는 로그에 남지 않으므로 103350의 횟수를 3보다 크게 잡으면 울리지 않을 수 있습니다.
+
+### pfSense OpenVPN (1040xx)
+
+| 번호 | level | 경보가 나는 때 |
+|---|---|---|
+| 104000 | 0 | 묶음. `[OpenVPN]` 표시가 있는 줄 전부 |
+| 104001 | 3 | 로그인 성공 |
+| 104002 | 5 | 로그인 실패 |
+| 104003 | 3 | 연결됨 |
+| 104004 | 3 | 연결 끊김 |
+| 104005 | 3 | 접속 시도. 실패한 로그인의 출발지 주소는 이 줄에만 남음 |
+| 104050 | 10 | 같은 계정의 로그인 실패가 120초 안에 5번 |
+| 104051 | 12 | 104050이 난 계정이 300초 안에 로그인에 성공 |
+
 ### 쇼핑몰 웹 방화벽 (1000xx)
 
 ModSecurity(CRS)가 Apache `error.log`에 남기는 줄을 읽습니다. CRS는 요청의 점수가 임계값을 넘으면 최종 판단 규칙 949110을 요청마다 한 번 남깁니다.
@@ -84,8 +127,9 @@ ModSecurity(CRS)가 Apache `error.log`에 남기는 줄을 읽습니다. CRS는 
 ## 서버 파일과 다른 곳
 
 - **102004의 계정 이름.** 메신저 로그인 줄에는 역할이 없어서 owner를 계정 이름으로 가립니다. 저장소에는 자리 표시 `OWNER_ACCOUNT`로 적었으니, 서버에 넣을 때 실제 owner 계정 이름으로 바꿉니다. 바꾸지 않으면 102004만 나지 않고 나머지 룰은 그대로 동작합니다.
+- **103202의 네트워크 대역.** 저장소에는 예시 대역을 적었습니다. 서버에 넣을 때 `srcip` 둘은 VPN과 AWS 대역으로, `dstip` 셋은 내부 서버 구역 대역으로 바꿉니다. 바꾸지 않으면 103202만 나지 않습니다. 그때도 포트 스캔은 103250이 셉니다.
 - **Wazuh 예시 룰.** Wazuh를 설치하면 `local_rules.xml`에 예시 룰이 100001 번호로 들어 있습니다. 웹 방화벽 룰이 그 번호를 쓰므로 실습 서버에서도 예시 룰을 지웠고, 이 파일에도 없습니다.
-- **주석.** 서버 이름, 주소, 계정 이름을 예시 값으로 바꿨습니다. 룰의 동작에는 영향이 없습니다.
+- **주석.** 서버 이름, 주소, 계정 이름을 예시 값으로 바꿨습니다. 룰과 디코더의 동작에는 영향이 없습니다.
 
 ## 넣는 방법
 
@@ -95,10 +139,11 @@ Wazuh 관리 서버에서 합니다. 아래 명령은 `local_rules.xml` 파일 �
 # 1. 지금 파일을 남겨 둔다
 sudo cp /var/ossec/etc/rules/local_rules.xml ~/local_rules.xml.before
 
-# 2. 102004의 OWNER_ACCOUNT를 실제 owner 계정 이름으로 바꾼 뒤 복사한다
+# 2. 102004의 OWNER_ACCOUNT와 103202의 대역을 실제 값으로 바꾼 뒤 복사한다
+sudo cp noibat_openvpn_decoders.xml noibat_pfsense_decoders.xml /var/ossec/etc/decoders/
 sudo cp local_rules.xml /var/ossec/etc/rules/local_rules.xml
-sudo chown wazuh:wazuh /var/ossec/etc/rules/local_rules.xml
-sudo chmod 660 /var/ossec/etc/rules/local_rules.xml
+sudo chown wazuh:wazuh /var/ossec/etc/decoders/noibat_{openvpn,pfsense}_decoders.xml /var/ossec/etc/rules/local_rules.xml
+sudo chmod 660 /var/ossec/etc/decoders/noibat_{openvpn,pfsense}_decoders.xml /var/ossec/etc/rules/local_rules.xml
 
 # 3. 문법을 검사한다. 오류가 나오면 재시작하지 않는다
 sudo /var/ossec/bin/wazuh-analysisd -t
