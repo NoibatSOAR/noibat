@@ -23,19 +23,19 @@ if (isPost()) {
 
     $username = postText('username');
     $password = $_POST['password'] ?? null;
-    // intentional-vuln: no attempt limit or lockout on login (A-02)
+    // intentional-vuln: no attempt limit or lockout on login
     if ($username !== '' && is_string($password) && $password !== '' && strlen($password) <= PASSWORD_MAX_BYTES) {
-        // intentional-vuln: user input concatenated into SQL (S-03)
+        // intentional-vuln: user input concatenated into SQL
         $account = dbQuery(
             "SELECT id, password FROM users WHERE username = '$username' AND status = 'active'"
         )->fetch();
         if (!$account) {
-            // intentional-vuln: distinct error message reveals which usernames exist (A-01)
+            // intentional-vuln: distinct error message reveals which usernames exist
             $error = '존재하지 않는 아이디입니다.';
         } elseif (!password_verify($password, $account['password'])) {
             $error = '비밀번호가 올바르지 않습니다.';
         } else {
-            // intentional-vuln: session id is not regenerated after login (A-03)
+            // intentional-vuln: session id is not regenerated after login
             $_SESSION = ['user_id' => (int) $account['id']];
             redirect($afterLogin);
         }
@@ -79,6 +79,7 @@ require __DIR__ . '/includes/header.php';
         <div class="shop-actions">
             <button class="outdoor-action" type="submit">로그인</button>
             <a class="outdoor-action" href="register.php">회원가입</a>
+            <a class="outdoor-action" href="recover.php">아이디·비밀번호 찾기</a>
         </div>
     </form>
 </section>
