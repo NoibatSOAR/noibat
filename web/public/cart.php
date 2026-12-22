@@ -57,6 +57,9 @@ $orderQuantitiesFor = static function (int $userId, array $selected, array $quan
     return $orderQuantities;
 };
 
+// Names the shipping step a form came from, so that one step places one order.
+$orderRef = preg_match('/^[a-f0-9]{32}$/D', postText('order_ref')) ? postText('order_ref') : '';
+
 if (isPost()) {
     $action = postText('action');
     $removeId = postText('remove_product');
@@ -86,6 +89,11 @@ if (isPost()) {
 
     try {
         if ($action === 'place_order') {
+            // A repeat from a step that already ordered shows the order list. The number
+            // is not required, so a request without it is handled as before.
+            if ($orderRef !== '' && in_array($orderRef, $_SESSION['used_order_refs'] ?? [], true)) {
+                redirect('orders.php');
+            }
             $orderQuantities = $orderFromDraft
                 ? $draft['quantities']
                 : $orderQuantitiesFor($userId, $selected, $quantities);
@@ -103,6 +111,9 @@ if (isPost()) {
             }
             $shippingAddress = '수령인 ' . $recipient . "\n" . '연락처 ' . $phone . "\n" . $address;
             $_SESSION['placed_order'] = placeOrder($userId, $shippingAddress, $orderQuantities);
+            if ($orderRef !== '') {
+                $_SESSION['used_order_refs'] = array_slice(array_merge($_SESSION['used_order_refs'] ?? [], [$orderRef]), -20);
+            }
             unset($_SESSION['cart_checkout']);
             redirect('orders.php');
         }
@@ -110,6 +121,7 @@ if (isPost()) {
             $_SESSION['cart_checkout'] = [
                 'user_id' => $userId,
                 'quantities' => $orderQuantitiesFor($userId, $selected, $quantities),
+                'ref' => bin2hex(random_bytes(16)),
             ];
             redirect('cart.php?step=shipping');
         }
@@ -135,12 +147,6 @@ if (isPost()) {
         }
         redirect('cart.php');
     } catch (DomainException $problem) {
-        // A repeat of the order that just went through shows its confirmation instead of an error.
-        if ($action === 'place_order' && $draft === null && isset($_SESSION['placed_order'])
-            && !array_intersect_key($selected ?? [], array_column(cartItems($userId), null, 'product_id'))
-        ) {
-            redirect('orders.php');
-        }
         $error = $problem->getMessage();
     }
 }
@@ -211,6 +217,7 @@ require __DIR__ . '/includes/header.php';
             <form method="post" action="cart.php?step=shipping" class="shop-form">
                 <input type="hidden" name="csrf" value="<?= displayData(csrfToken()) ?>">
                 <input type="hidden" name="action" value="place_order">
+                <input type="hidden" name="order_ref" value="<?= displayData($orderRef !== '' ? $orderRef : ($draft['ref'] ?? '')) ?>">
                 <?php foreach ($shippingItems as $item): $id = (int) $item['product_id']; ?>
                     <input type="hidden" name="selected[]" value="<?= $id ?>">
                     <input type="hidden" name="quantities[<?= $id ?>]" value="<?= $item['display_quantity'] ?>">
