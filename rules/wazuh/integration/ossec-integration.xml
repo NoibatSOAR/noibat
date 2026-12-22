@@ -1,0 +1,9 @@
+<!-- noibat custom-soar begin: 대응 엔진으로 넘길 경보. rule_id는 한 줄로 쓴다(줄을 바꾸면 그 뒤가 버려진다) -->
+<ossec_config>
+  <integration>
+    <name>custom-soar</name>
+    <rule_id>100001,100002,100150,102001,102002,102003,102050,102005</rule_id>
+    <alert_format>json</alert_format>
+  </integration>
+</ossec_config>
+<!-- noibat custom-soar end -->
