@@ -24,7 +24,8 @@ if ($draft !== null && $draft['user_id'] !== $userId) {
 }
 $step = $_GET['step'] ?? '';
 $shipping = $step === 'shipping' && $draft !== null;
-if ($step === 'shipping' && !$shipping) {
+// intentional-vuln: an order POST is accepted without visiting the cart first
+if (!isPost() && $step === 'shipping' && !$shipping) {
     redirect('cart.php');
 }
 if ($shipping || ($step === 'items' && $draft !== null)) {
@@ -32,21 +33,44 @@ if ($shipping || ($step === 'items' && $draft !== null)) {
     $selected = array_fill_keys(array_keys($quantities), true);
 }
 
+// Checks the chosen items against the cart and returns product id => quantity.
+$orderQuantitiesFor = static function (int $userId, array $selected, array $quantities): array {
+    if (!$selected) {
+        throw new DomainException('주문할 상품을 한 개 이상 선택해 주세요.');
+    }
+    $available = array_column(cartItems($userId), null, 'product_id');
+    $orderQuantities = [];
+    foreach (array_keys($selected) as $id) {
+        $quantity = parseCartQuantity($quantities[$id] ?? '');
+        if ($quantity === false) {
+            throw new DomainException('선택한 상품의 수량을 1~' . CART_MAX_QUANTITY . '개로 입력해 주세요.');
+        }
+        $item = $available[$id] ?? null;
+        if (!$item) {
+            throw new DomainException('이미 주문했거나 장바구니가 바뀌었습니다. 주문 내역을 확인해 주세요.');
+        }
+        if ($item['status'] !== 'active' || $quantity > (int) $item['stock']) {
+            throw new DomainException('선택한 상품의 재고와 수량을 확인해 주세요.');
+        }
+        $orderQuantities[$id] = $quantity;
+    }
+    return $orderQuantities;
+};
+
 if (isPost()) {
     $action = postText('action');
-    $updateId = postText('update_product');
     $removeId = postText('remove_product');
-    $rowId = $removeId !== '' ? $removeId : $updateId;
+    $rowId = $removeId;
     if ($removeId !== '') {
         $action = 'remove';
-    } elseif ($updateId !== '') {
-        $action = 'update';
     }
-    // intentional-vuln: CSRF token is not checked for update and place_order (C-01, C-02)
+    // intentional-vuln: CSRF token is not checked for update and place_order
     if ($action !== 'update' && $action !== 'place_order') {
         verifyCsrf();
     }
-    if ($action === 'prepare_order' || $rowId !== '') {
+    // An order request names the items shown on its screen; without them the prepared draft is used.
+    $orderFromDraft = $action === 'place_order' && $draft !== null && !isset($_POST['selected']);
+    if ($action === 'prepare_order' || $rowId !== '' || ($action === 'place_order' && !$orderFromDraft)) {
         $selected = [];
         $posted = $_POST['selected'] ?? [];
         if (is_array($posted)) {
@@ -62,9 +86,9 @@ if (isPost()) {
 
     try {
         if ($action === 'place_order') {
-            if (!$shipping || !hash_equals($draft['token'], postText('checkout_token'))) {
-                throw new DomainException('장바구니에서 상품을 다시 선택해 주세요.');
-            }
+            $orderQuantities = $orderFromDraft
+                ? $draft['quantities']
+                : $orderQuantitiesFor($userId, $selected, $quantities);
             $recipient = postText('shipping_recipient');
             $phone = postText('shipping_phone');
             $address = postText('shipping_address');
@@ -78,31 +102,14 @@ if (isPost()) {
                 throw new DomainException('배송지를 ' . SHIPPING_ADDRESS_MAX_CHARS . '자 이내로 입력해 주세요.');
             }
             $shippingAddress = '수령인 ' . $recipient . "\n" . '연락처 ' . $phone . "\n" . $address;
-            $_SESSION['placed_order'] = placeOrder($userId, $shippingAddress, $draft['quantities']);
+            $_SESSION['placed_order'] = placeOrder($userId, $shippingAddress, $orderQuantities);
             unset($_SESSION['cart_checkout']);
             redirect('orders.php');
         }
         if ($action === 'prepare_order') {
-            if (!$selected) {
-                throw new DomainException('주문할 상품을 한 개 이상 선택해 주세요.');
-            }
-            $available = array_column(cartItems($userId), null, 'product_id');
-            $orderQuantities = [];
-            foreach (array_keys($selected) as $id) {
-                $quantity = parseCartQuantity($quantities[$id] ?? '');
-                if ($quantity === false) {
-                    throw new DomainException('선택한 상품의 수량을 1~' . CART_MAX_QUANTITY . '개로 입력해 주세요.');
-                }
-                $item = $available[$id] ?? null;
-                if (!$item || $item['status'] !== 'active' || $quantity > (int) $item['stock']) {
-                    throw new DomainException('선택한 상품의 재고와 수량을 확인해 주세요.');
-                }
-                $orderQuantities[$id] = $quantity;
-            }
             $_SESSION['cart_checkout'] = [
                 'user_id' => $userId,
-                'quantities' => $orderQuantities,
-                'token' => bin2hex(random_bytes(24)),
+                'quantities' => $orderQuantitiesFor($userId, $selected, $quantities),
             ];
             redirect('cart.php?step=shipping');
         }
@@ -112,9 +119,7 @@ if (isPost()) {
         }
 
         $productId = filter_var($rowId !== '' ? $rowId : postText('product_id'), FILTER_VALIDATE_INT, ['options' => ['min_range' => 1]]);
-        $quantity = $action === 'remove' ? 0 : parseCartQuantity(
-            $updateId !== '' ? ($quantities[$productId] ?? '') : postText('quantity')
-        );
+        $quantity = $action === 'remove' ? 0 : parseCartQuantity(postText('quantity'));
         if ($productId === false || $quantity === false) {
             throw new DomainException('상품과 수량을 확인해 주세요.');
         }
@@ -130,6 +135,12 @@ if (isPost()) {
         }
         redirect('cart.php');
     } catch (DomainException $problem) {
+        // A repeat of the order that just went through shows its confirmation instead of an error.
+        if ($action === 'place_order' && $draft === null && isset($_SESSION['placed_order'])
+            && !array_intersect_key($selected ?? [], array_column(cartItems($userId), null, 'product_id'))
+        ) {
+            redirect('orders.php');
+        }
         $error = $problem->getMessage();
     }
 }
@@ -158,7 +169,7 @@ if ($shipping) {
             $shippingItems[] = $item;
         }
     }
-    if (count($shippingItems) !== count($draft['quantities'])) {
+    if (count($shippingItems) !== count($selected)) {
         $error = '장바구니가 바뀌었습니다. 주문할 상품을 다시 선택해 주세요.';
         $shippingItems = [];
     }
@@ -200,7 +211,10 @@ require __DIR__ . '/includes/header.php';
             <form method="post" action="cart.php?step=shipping" class="shop-form">
                 <input type="hidden" name="csrf" value="<?= displayData(csrfToken()) ?>">
                 <input type="hidden" name="action" value="place_order">
-                <input type="hidden" name="checkout_token" value="<?= displayData($draft['token']) ?>">
+                <?php foreach ($shippingItems as $item): $id = (int) $item['product_id']; ?>
+                    <input type="hidden" name="selected[]" value="<?= $id ?>">
+                    <input type="hidden" name="quantities[<?= $id ?>]" value="<?= $item['display_quantity'] ?>">
+                <?php endforeach; ?>
                 <div class="shop-field">
                     <label for="shipping-recipient">수령인</label>
                     <input class="shop-input" id="shipping-recipient"

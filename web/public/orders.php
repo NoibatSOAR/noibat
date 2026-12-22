@@ -23,8 +23,8 @@ if (isPost()) {
 $cancelled = $_SESSION['order_cancelled'] ?? false;
 unset($_SESSION['order_cancelled']);
 
-$sort = is_string($_GET['sort'] ?? null) ? $_GET['sort'] : 'o.id DESC';
-// intentional-vuln: user input concatenated into ORDER BY (S-04)
+$sort = is_string($_GET['sort'] ?? null) && trim($_GET['sort']) !== '' ? $_GET['sort'] : 'o.id DESC';
+// intentional-vuln: user input concatenated into ORDER BY
 $rows = dbQuery(
     'SELECT o.id, o.order_number, o.status, o.payment_status, o.created_at, o.total_amount, o.shipping_address,
             i.product_name, i.quantity, i.subtotal
@@ -36,7 +36,7 @@ $rows = dbQuery(
 $detail = null;
 $detailId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
 if ($detailId !== false && $detailId !== null) {
-    // intentional-vuln: order is looked up by id without checking its owner (I-01)
+    // intentional-vuln: order is looked up by id without checking its owner
     $detail = dbQuery(
         'SELECT o.id, o.user_id, o.order_number, o.status, o.payment_status, o.total_amount, o.shipping_address, o.created_at
          FROM orders o WHERE o.id = ?',
@@ -118,7 +118,7 @@ require __DIR__ . '/includes/header.php';
                 </ul>
                 <p class="shop-divider-summary text-right shop-money">합계 <?= formatCurrency($summary['total_amount']) ?></p>
                 <?php if (trim($summary['shipping_address'] ?? '') !== ''): ?>
-                    <?php /* intentional-vuln: unescaped stored output (X-02) */ ?>
+                    <?php /* intentional-vuln: unescaped stored output */ ?>
                     <p class="mt-4 shop-order-address"><strong>배송지</strong> <?= nl2br($summary['shipping_address']) ?></p>
                 <?php endif; ?>
                 <?php if (canCancelOrder($summary['status'], $summary['payment_status'])): ?>
