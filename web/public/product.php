@@ -7,7 +7,7 @@ require_once __DIR__ . '/includes/config.php';
 $visitor = currentUser();
 $idRaw = $_GET['id'] ?? null;
 $id = (is_string($idRaw) || is_int($idRaw)) ? trim((string) $idRaw) : '';
-// intentional-vuln: user input concatenated into SQL (numeric context, S-05)
+// intentional-vuln: user input concatenated into SQL (numeric context)
 $product = $id !== '' ? dbQuery(
     "SELECT p.id, p.name, p.description, p.price, p.stock, c.name AS category_name
      FROM products p LEFT JOIN categories c ON p.category_id = c.id
@@ -79,7 +79,7 @@ require __DIR__ . '/includes/header.php';
                         <form method="post" action="cart.php">
                             <input type="hidden" name="csrf" value="<?= displayData(csrfToken()) ?>">
                             <input type="hidden" name="action" value="add">
-                            <input type="hidden" name="product_id" value="<?= (int) $id ?>">
+                            <input type="hidden" name="product_id" value="<?= (int) $product['id'] ?>">
                             <div class="mb-4">
                                 <label class="mr-2 font-semibold" for="product-quantity">수량</label>
                                 <input class="w-20 rounded-lg border border-gray-300 px-2 py-1" id="product-quantity"
@@ -99,7 +99,7 @@ require __DIR__ . '/includes/header.php';
                             <p>로그인하면 이 상품으로 돌아옵니다.</p>
                             <div class="outdoor-dialog-actions">
                                 <form method="dialog"><button type="submit">닫기</button></form>
-                                <a class="outdoor-action" href="login.php?product=<?= (int) $id ?>">로그인</a>
+                                <a class="outdoor-action" href="login.php?product=<?= (int) $product['id'] ?>">로그인</a>
                             </div>
                         </dialog>
                     <?php endif; ?>

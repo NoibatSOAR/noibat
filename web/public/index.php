@@ -28,10 +28,8 @@ if ($showProducts) {
         $parameters[] = $categoryName;
     }
     if ($search !== '') {
-        // intentional-vuln: user input concatenated into SQL (S-01) — LIKE 와일드카드만 가리고
-        // 작은따옴표는 의도적으로 그대로 둠(인젝션 지점 유지)
-        $likeSearch = strtr($search, ['!' => '!!', '%' => '!%', '_' => '!_']);
-        $sql .= " AND p.name LIKE '%" . $likeSearch . "%' ESCAPE '!'";
+        // intentional-vuln: user input concatenated into SQL
+        $sql .= " AND p.name LIKE '%" . $search . "%'";
     }
     $products = dbQuery($sql . ' ORDER BY p.created_at DESC, p.id', $parameters)->fetchAll();
 }
@@ -100,7 +98,7 @@ require __DIR__ . '/includes/header.php';
             <div class="outdoor-heading">
                 <div>
                     <h2 class="shop-section-title" id="products-heading"><?= displayData($search !== '' ? '검색 결과' : ($viewAll && $categoryName !== '' ? $categoryName : '상품 목록')) ?></h2>
-                    <?php /* intentional-vuln: unescaped reflected output (X-01) */ ?>
+                    <?php /* intentional-vuln: unescaped reflected output */ ?>
                     <p><?= $search === '' ? '' : '“' . $search . '” · ' ?><?= count($products) ?>개</p>
                 </div>
                 <?php if ($search !== ''): ?>
