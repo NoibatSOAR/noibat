@@ -1,6 +1,6 @@
 </main>
-<footer class="border-t border-gray-200 bg-white px-4 py-6 text-center text-sm text-gray-600">
-    Click &amp; Smile
+<footer class="outdoor-footer">
+    <div class="outdoor-wrap"><?= displayData($brand['name']) ?></div>
 </footer>
 </body>
 </html>
