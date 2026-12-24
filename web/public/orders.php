@@ -36,11 +36,10 @@ $rows = dbQuery(
 $detail = null;
 $detailId = filter_var($_GET['id'] ?? null, FILTER_VALIDATE_INT);
 if ($detailId !== false && $detailId !== null) {
-    // intentional-vuln: order is looked up by id without checking its owner
     $detail = dbQuery(
         'SELECT o.id, o.user_id, o.order_number, o.status, o.payment_status, o.total_amount, o.shipping_address, o.created_at
-         FROM orders o WHERE o.id = ?',
-        [$detailId]
+         FROM orders o WHERE o.id = ? AND o.user_id = ?',
+        [$detailId, $user['id']]
     )->fetch() ?: null;
 }
 
