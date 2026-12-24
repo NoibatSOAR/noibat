@@ -29,13 +29,10 @@ if (isPost()) {
         $account = dbQuery(
             "SELECT id, password FROM users WHERE username = '$username' AND status = 'active'"
         )->fetch();
-        if (!$account) {
-            // intentional-vuln: distinct error message reveals which usernames exist
-            $error = '존재하지 않는 아이디입니다.';
-        } elseif (!password_verify($password, $account['password'])) {
-            $error = '비밀번호가 올바르지 않습니다.';
-        } else {
-            // intentional-vuln: session id is not regenerated after login
+        // Unknown usernames are checked against a dummy hash so the message and response time stay the same.
+        $passwordHash = $account['password'] ?? '$2y$10$IkZ7VEKzFSdeQO8C1k9Gi.FtNHvQMqy723KwXn8u6L3jlH1jPmiZq';
+        if (password_verify($password, $passwordHash) && $account) {
+            session_regenerate_id(true);
             $_SESSION = ['user_id' => (int) $account['id']];
             redirect($afterLogin);
         }
