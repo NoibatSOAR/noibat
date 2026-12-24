@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/policies.php';
+require_once __DIR__ . '/../../includes/noibat_log.php';
 
 /**
  * TA shop database and session helpers.
@@ -31,6 +32,8 @@ function taCatalogConnection(): PDO
                 PDO::ATTR_EMULATE_PREPARES => false,
             ]);
         } catch (PDOException $error) {
+            // Log the error code only; the message can contain the account or host.
+            noibat_log('db_error', null, ['where' => 'connect', 'errno' => (int) $error->getCode()]);
             // intentional-vuln: raw database error text exposed to the client
             throw new RuntimeException('Unable to connect to the TA catalog database: ' . $error->getMessage());
         }

@@ -26,13 +26,21 @@ if (isPost()) {
             [$username]
         )->fetch();
 
-        if ($account && password_verify($password, $account['password'])
+        $passwordOk = false;
+        if ($account && ($passwordOk = password_verify($password, $account['password']))
             && isShopAdmin((int) $account['id'])
         ) {
             session_regenerate_id(true);
             $_SESSION = ['user_id' => (int) $account['id'], 'admin_login' => true];
+            noibat_log('login_ok', $username, ['account_id' => (int) $account['id'], 'admin' => true]);
             redirect('../mypage.php?admin=1');
         }
+        // The reason goes to the log only; the response stays the same for every failure.
+        noibat_log('login_fail', null, [
+            'target' => $username,
+            'reason' => !$account ? 'no_such_user' : ($passwordOk ? 'not_admin' : 'bad_credentials'),
+            'admin' => true,
+        ]);
     }
 
     // Same response regardless of whether the account or admin role exists.

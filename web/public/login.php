@@ -16,6 +16,18 @@ if (isPost()) {
     verifyCsrf();
 
     if (postText('action') === 'logout') {
+        if (isset($_SESSION['user_id'])) {
+            // Logging out must keep working without the database, so user is null when the name cannot be read.
+            try {
+                $logoutUser = currentUser()['username'] ?? null;
+            } catch (Throwable $problem) {
+                $logoutUser = null;
+            }
+            noibat_log('logout', $logoutUser, [
+                'account_id' => (int) $_SESSION['user_id'],
+                'admin' => ($_SESSION['admin_login'] ?? null) === true,
+            ]);
+        }
         $_SESSION = [];
         session_regenerate_id(true);
         redirect('index.php');
@@ -34,8 +46,16 @@ if (isPost()) {
         if (password_verify($password, $passwordHash) && $account) {
             session_regenerate_id(true);
             $_SESSION = ['user_id' => (int) $account['id']];
+            // account_id shows the account actually entered, whatever was typed as the username.
+            noibat_log('login_ok', $username, ['account_id' => (int) $account['id'], 'admin' => false]);
             redirect($afterLogin);
         }
+        // The reason goes to the log only; the page shows the same message for both.
+        noibat_log('login_fail', null, [
+            'target' => $username,
+            'reason' => $account ? 'bad_credentials' : 'no_such_user',
+            'admin' => false,
+        ]);
     }
     if ($error === '') {
         $error = '아이디와 비밀번호를 확인해 주세요.';

@@ -71,6 +71,17 @@ if (isPost()) {
     if ($action !== 'update' && $action !== 'place_order') {
         verifyCsrf();
     }
+    // Pages of this site always send the token, so these requests without a valid one are recorded, not blocked.
+    $csrf = postText('csrf');
+    $csrfSuspect = in_array($action, ['update', 'place_order'], true)
+        && ($csrf === '' || !hash_equals($_SESSION['csrf'] ?? '', $csrf));
+    if ($csrfSuspect) {
+        // Record only whether the request came from this site, never header or token values.
+        $origin = $_SERVER['HTTP_ORIGIN'] ?? ($_SERVER['HTTP_REFERER'] ?? '');
+        $sameOrigin = $origin === '' ? null : parse_url($origin, PHP_URL_HOST)
+            === parse_url('http://' . ($_SERVER['HTTP_HOST'] ?? ''), PHP_URL_HOST);
+        $csrfFields = ['action' => $action, 'same_origin' => $sameOrigin];
+    }
     // An order request names the items shown on its screen; without them the prepared draft is used.
     $orderFromDraft = $action === 'place_order' && $draft !== null && !isset($_POST['selected']);
     if ($action === 'prepare_order' || $rowId !== '' || ($action === 'place_order' && !$orderFromDraft)) {
@@ -111,6 +122,12 @@ if (isPost()) {
             }
             $shippingAddress = '수령인 ' . $recipient . "\n" . '연락처 ' . $phone . "\n" . $address;
             $_SESSION['placed_order'] = placeOrder($userId, $shippingAddress, $orderQuantities);
+            if ($csrfSuspect) {
+                noibat_log('csrf_suspect', $user['username'], $csrfFields + [
+                    'success' => true,
+                    'order_number' => $_SESSION['placed_order'],
+                ]);
+            }
             if ($orderRef !== '') {
                 $_SESSION['used_order_refs'] = array_slice(array_merge($_SESSION['used_order_refs'] ?? [], [$orderRef]), -20);
             }
@@ -136,6 +153,13 @@ if (isPost()) {
             throw new DomainException('상품과 수량을 확인해 주세요.');
         }
         changeCart($userId, $productId, $quantity, $action === 'add');
+        if ($csrfSuspect) {
+            noibat_log('csrf_suspect', $user['username'], $csrfFields + [
+                'success' => true,
+                'product_id' => $productId,
+                'quantity' => $quantity,
+            ]);
+        }
         unset($_SESSION['cart_checkout']);
         if ($action === 'add') {
             $_SESSION['cart_added'] = true;
@@ -148,6 +172,9 @@ if (isPost()) {
         redirect('cart.php');
     } catch (DomainException $problem) {
         $error = $problem->getMessage();
+        if ($csrfSuspect) {
+            noibat_log('csrf_suspect', $user['username'], $csrfFields + ['success' => false]);
+        }
     }
 }
 

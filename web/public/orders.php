@@ -41,6 +41,17 @@ if ($detailId !== false && $detailId !== null) {
          FROM orders o WHERE o.id = ? AND o.user_id = ?',
         [$detailId, $user['id']]
     )->fetch() ?: null;
+    if ($detail === null) {
+        // Another member's order looks like a missing one on the page, so the attempt is recorded here.
+        $ownerId = dbQuery('SELECT user_id FROM orders WHERE id = ?', [$detailId])->fetchColumn();
+        if ($ownerId !== false) {
+            noibat_log('idor_access', $user['username'], [
+                'order_id' => $detailId,
+                'owner_id' => (int) $ownerId,
+                'success' => false,
+            ]);
+        }
+    }
 }
 
 $orders = [];

@@ -1,0 +1,13 @@
+# Noibat 쇼핑몰 앱 로그. /etc/logrotate.d/noibat-shop 로 둔다(644 root:root).
+# 파일이 50MB를 넘었을 때만 app.log.1로 넘기고 새 app.log를 시작한다.
+# PHP는 한 줄을 쓸 때마다 파일을 새로 열므로 Apache에 신호를 보낼 필요가 없다.
+/var/log/noibat-shop/app.log {
+    size 50M
+    rotate 4
+    nocompress
+    missingok
+    notifempty
+    nocopytruncate
+    su www-data www-data
+    create 0640 www-data www-data
+}
