@@ -41,6 +41,9 @@ if (isPost()) {
             'reason' => !$account ? 'no_such_user' : ($passwordOk ? 'not_admin' : 'bad_credentials'),
             'admin' => true,
         ]);
+    } else {
+        // Empty or over-long input fails before the account is looked up.
+        noibat_log('login_fail', null, ['target' => $username, 'reason' => 'invalid_input', 'admin' => true]);
     }
 
     // Same response regardless of whether the account or admin role exists.

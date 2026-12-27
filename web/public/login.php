@@ -56,6 +56,9 @@ if (isPost()) {
             'reason' => $account ? 'bad_credentials' : 'no_such_user',
             'admin' => false,
         ]);
+    } else {
+        // Empty or over-long input fails before the account is looked up.
+        noibat_log('login_fail', null, ['target' => $username, 'reason' => 'invalid_input', 'admin' => false]);
     }
     if ($error === '') {
         $error = '아이디와 비밀번호를 확인해 주세요.';
