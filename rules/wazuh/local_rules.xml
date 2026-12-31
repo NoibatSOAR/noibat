@@ -1,12 +1,12 @@
 <!-- Noibat Wazuh 탐지 룰 (local_rules.xml)
      넣는 곳: Wazuh 관리 서버의 /var/ossec/etc/rules/local_rules.xml
      번호 체계, 룰 표, 넣는 방법은 같은 폴더의 README.md에 있다.
-     공개 저장소라서 실습 서버의 파일과 룰 두 개가 다르다: 102004의 owner 계정 이름(OWNER_ACCOUNT)과
-     103202의 네트워크 대역(예시 대역). -->
+     공개 저장소라서 실습 서버의 파일과 룰 세 개가 다르다: 100102의 폴더 이름(BLOCKED_DIR)과 설명,
+     102004의 owner 계정 이름(OWNER_ACCOUNT), 103202의 네트워크 대역(예시 대역). -->
 <!-- Noibat 메신저 socket.log 룰
      번호: 10 + 대역(메신저 2) + 로그 종류(socket.log 0) + 순번(00 묶음, 01~49 한 줄 판단, 50~99 횟수 판단)
      JSON의 user 칸은 Wazuh 정적 필드 dstuser로 들어온다. 설명문은 $(dstuser), 경보는 data.dstuser.
-     level과 102050의 횟수·시간은 제안값이다(테스트 결과를 보고 다시 맞춘다). -->
+     level은 테스트 결과를 보고 정했다. 102050의 횟수와 시간은 처음 값 그대로다. -->
 <group name="noibat,messenger,">
 
   <!-- 묶음: 메신저 소켓 로그 전부. level 0이라 경보는 만들지 않음 -->
@@ -22,13 +22,13 @@
     <description>메신저: 로그인 없는 연결이 $(op) 요청 ($(src_ip))</description>
   </rule>
 
-  <rule id="102002" level="10">
+  <rule id="102002" level="12">
     <if_sid>102000</if_sid>
     <field name="event">^history_not_member$</field>
     <description>메신저: 구성원이 아닌 방 $(room)의 기록 요청 (계정 $(dstuser), 주소 $(src_ip), 내준 대화 $(returned)건)</description>
   </rule>
 
-  <rule id="102003" level="10">
+  <rule id="102003" level="12">
     <if_sid>102000</if_sid>
     <field name="event">^sender_mismatch$</field>
     <description>메신저: 방 $(room)에서 보낸 사람 위조 (실제 $(actual), 적힌 이름 $(claimed))</description>
@@ -51,7 +51,7 @@
      시각은 Wazuh 경보 시각을 쓴다. Snort의 timestamp 칸은 쓰지 않는다.
      Snort 경보 파일의 경로가 바뀌어도 되도록 묶음 룰은 경로 대신 rule 칸의 모양으로 가린다.
      설명문 끝의 "처리"는 Snort의 처리 결과(action)다.
-     level은 제안값이다(테스트 결과를 보고 다시 맞춘다). -->
+     level은 테스트 결과를 보고 정했다. -->
 <group name="noibat,snort,">
 
   <!-- 묶음: Snort 3 alert_json 전부. level 0이라 경보는 만들지 않음 -->
@@ -62,11 +62,12 @@
     <description>Noibat Snort 3 경보</description>
   </rule>
 
-  <!-- 직접 만든 Snort 룰 세 개(gid 1, sid 1000010~1000012): 웹 서버에서 DB로 가는 SQL 삽입 -->
-  <rule id="103001" level="10">
+  <!-- 직접 만든 Snort 룰 여섯 개(gid 1, sid 1000010~1000015): 웹 서버에서 DB로 가는 SQL 삽입.
+       1000013 주석으로 숨긴 SQL, 1000014 정렬 값 조작, 1000015 하위 쿼리와 오류로 빼내기 -->
+  <rule id="103001" level="7">
     <if_sid>103000</if_sid>
     <field name="gid">^1$</field>
-    <field name="sid">^1000010$|^1000011$|^1000012$</field>
+    <field name="sid">^1000010$|^1000011$|^1000012$|^1000013$|^1000014$|^1000015$</field>
     <description>Snort: SQL 삽입 - $(msg) ($(src_addr) → $(dst_addr):$(dst_port), 처리 $(action))</description>
   </rule>
 
@@ -107,7 +108,7 @@
      디코더 noibat_openvpn_decoders.xml이 붙인 칸을 본다: dstuser(계정), vpn_event, srcip.
      로그인 결과 줄에는 출발지 주소가 없다. 그래서 반복 실패는 "같은 주소"가 아니라 "같은 계정"으로 센다.
      주소는 로그인 결과 바로 앞의 접속 시도 줄(104005)에 남는다.
-     level, 횟수, 시간은 제안값이다(테스트 결과를 보고 다시 맞춘다). -->
+     level은 테스트 결과를 보고 정했다. 횟수와 시간은 처음 값 그대로다. -->
 <group name="noibat,openvpn,">
 
   <!-- 묶음: [OpenVPN] 표시가 있는 pfSense 줄 전부. level 0이라 경보는 만들지 않음. connecting 줄은 여기서 끝난다 -->
@@ -168,10 +169,10 @@
 <!-- Noibat 메신저 owner 계정 로그인 룰
      번호: 메신저 socket.log의 한 줄 판단 다섯째(102004). 묶음 102000은 앞쪽 메신저 묶음에 있다.
      로그인 줄에는 역할 칸이 없어서 계정 이름으로 본다. 저장소에는 계정 이름을 자리 표시 OWNER_ACCOUNT로 적었다. 서버에 넣을 때 실제 owner 계정 이름으로 바꾼다.
-     알리기만 하고 엔진에는 넘기지 않는다. level은 제안값이다. -->
+     알리기만 하고 엔진에는 넘기지 않는다. level은 테스트 결과를 보고 정했다. -->
 <group name="noibat,messenger,">
 
-  <rule id="102004" level="5">
+  <rule id="102004" level="8">
     <if_sid>102000</if_sid>
     <field name="event">^login_ok$</field>
     <user>^OWNER_ACCOUNT$</user>
@@ -184,13 +185,15 @@
      번호: 10 + 대역(AWS 0) + 로그 종류(Apache 접근 로그 1) + 순번(01~49 한 줄 판단, 50~99 횟수 판단)
      쇼핑몰 웹 서버의 /var/log/apache2/access.log를 Wazuh 기본 디코더가 읽고, 응답이 4xx인 줄은 기본 룰 31101이 된다. 그 아래에 붙인다.
      /admin/login.php는 비밀번호가 틀리면 401, 폼의 확인 값(csrf)이 없거나 틀리면 403을 돌려준다. 둘 다 센다.
-     level, 횟수, 시간은 제안값이다. -->
+     level은 테스트 결과를 보고 정했다. 횟수와 시간은 처음 값 그대로다. -->
 <group name="noibat,shop,">
 
+  <!-- 401은 주소를 보지 않는다. 쇼핑몰에서 401은 관리자 로그인 실패뿐이고, //admin/login.php 나 /%61dmin/login.php 로도 같은 화면이 열린다(실제로 확인).
+       403은 고객 화면도 돌려주므로 주소를 본다. 403은 비밀번호를 맞춰 보기 전에 끝난다.
+       기본 룰 31102(level 0)는 .jpg .css 등으로 끝나는 4xx 줄을 먼저 가져간다. /admin/login.php/x.jpg 를 놓치지 않게 함께 적는다. -->
   <rule id="100101" level="5">
-    <if_sid>31101</if_sid>
-    <url>^/admin/login.php</url>
-    <id>^401|^403</id>
+    <if_sid>31101,31102</if_sid>
+    <regex type="pcre2">^[^"]*"(?:\S+ \S+ [^"]*" 401 |\S+ /admin/login\.php[^"]*" 403 )</regex>
     <description>쇼핑몰: 관리자 로그인 거절 (응답 $(id), 주소 $(srcip))</description>
     <group>authentication_failed,</group>
   </rule>
@@ -216,7 +219,7 @@
      요청 값에 든 따옴표는 ModSecurity가 \x22 나 \" 로 바꿔 적으므로, 따옴표까지 맞추면 요청 값으로 이 룰을 속이지 못한다(실제 줄로 확인).
      요청 식별자는 칸으로 뽑지 않는다. 엔진이 경보의 full_log에 있는 [unique_id "..."] 를 읽는다(요청에 Referer가 있으면 그 뒤에 ", referer: ..."가 더 붙는다).
      같은 주소의 반복을 세는 룰은 두지 않았다. 횟수는 엔진이 요청 식별자로 센다.
-     level은 제안값이다. -->
+     level은 테스트 결과를 보고 정했다. -->
 <group name="noibat,waf,">
 
   <rule id="100001" level="6">
@@ -239,6 +242,17 @@
     <description>웹 방화벽: 요청의 공격 종류별 점수 (주소 $(srcip))</description>
   </rule>
 
+  <!-- 폴더 목록 노출. CRS가 응답 화면에서 "Index of" 목록을 찾으면 950130을 남긴다.
+       이 줄은 CRS 최종 판단(949110)과 상관없이 나오므로 100001, 100002로는 잡히지 않는다.
+       차단 모드에서도 이 줄은 "Warning"이고 막은 기록은 959100 줄에 따로 남는다. 그래서 설명에 막았는지를 적지 않는다.
+       공개하지 않을 폴더의 목록이면 access.log로 보는 100102도 함께 울린다. 이 룰은 폴더 이름과 상관없이 잡는다. -->
+  <rule id="100006" level="7">
+    <if_sid>30401</if_sid>
+    <match>[id "950130"]</match>
+    <description>웹 방화벽: 폴더 안의 파일 목록이 보이는 응답을 찾음 (주소 $(srcip))</description>
+    <group>attack,</group>
+  </rule>
+
 </group>
 <!-- Noibat 메신저 정지 해제 룰
      번호: 메신저 socket.log의 한 줄 판단 여섯째·일곱째(102005, 102006). 묶음 102000은 앞쪽 메신저 묶음에 있다.
@@ -247,10 +261,10 @@
        엔진이 풀면 actor 칸이 engine이고 user는 null이다                        -> 102006
      가입 승인은 approve 줄이라 이 룰에 걸리지 않는다. 정지(status가 disabled)도 걸리지 않는다.
      102005는 엔진으로 넘긴다(엔진이 정지한 계정을 화면에서 푼 것을 알아채는 길). 102006은 기록만 한다.
-     level은 제안값이다. -->
+     level은 테스트 결과를 보고 정했다. -->
 <group name="noibat,messenger,">
 
-  <rule id="102005" level="10">
+  <rule id="102005" level="8">
     <if_sid>102000</if_sid>
     <field name="event">^set_status$</field>
     <status>^active$</status>
@@ -269,7 +283,7 @@
      Snort 서버의 journald를 Wazuh 에이전트가 읽는다. systemd 줄과 noibat-inline 줄 두 가지다.
      systemd 줄은 Wazuh 기본 룰 40700(level 0)에 먼저 걸리므로 그 자식으로 둔다.
      Snort가 멈추면 구역 사이 통신이 끊긴다(자동으로 우회하지 않음). 검사 없이 통과하는 것은 사람이 원복 스크립트를 돌린 때(103104)뿐이다.
-     모두 엔진으로 넘기지 않는다. level은 제안값이다(테스트 결과를 보고 다시 맞춘다). -->
+     모두 엔진으로 넘기지 않는다. level은 테스트 결과를 보고 정했다. -->
 <group name="noibat,snort_service,">
 
   <!-- 묶음: snort3.service에 대한 systemd 줄 전부. 리로드(Reloading, Reloaded)와 Consumed 같은 줄은 여기서 끝나고 경보가 없다 -->
@@ -311,7 +325,7 @@
      디코더 noibat_pfsense_decoders.xml이 붙인 칸을 본다: action, srcip, dstip, dstport.
      "같은 주소가 여러 번 막힘"은 쓰지 않는다. 우리 서버의 업데이트 확인과 VPN PC의 윈도우 방송이 평소에도
      1분에 100번 넘게 막혀서, 정상인데도 계속 울린다(실제 줄로 확인).
-     level, 횟수, 시간은 제안값이다(테스트 결과를 보고 다시 맞춘다). 엔진에는 넘기지 않는다. -->
+     level은 테스트 결과를 보고 정했다. 횟수와 시간은 처음 값 그대로다. 엔진에는 넘기지 않는다. -->
 <group name="noibat,pfsense_fw,">
 
   <!-- 묶음: 방화벽 줄 전부. 통과(pass) 줄은 여기서 끝난다 -->
@@ -343,11 +357,56 @@
     <group>noibat_fw_block,</group>
   </rule>
 
-  <!-- 포트 스캔: 한 주소가 한 대상의 서로 다른 포트 10개에서 60초 안에 막힘. 울린 뒤 60초는 다시 울리지 않는다 -->
-  <rule id="103250" level="10" frequency="10" timeframe="60" ignore="60">
+  <!-- 포트 스캔(103250)이 세지 않을 것 셋
+       Wazuh의 different_dstport는 "지금 줄과 포트가 다른 앞줄"만 센다. 앞줄끼리 포트가 같아도 따로 세므로
+       137번이 9번 막힌 뒤 138번이 한 번 막혀도 울렸다(오탐 대부분이 이 경우였다).
+       그래서 같은 포트는 60초에 한 줄만 noibat_fw_block 묶음에 남긴다. 그러면 103250이 서로 다른 포트를 센다.
+       아래 세 룰은 묶음 이름에 noibat_fw_block이 들어가면 안 되고, 103201·103202보다 뒤에 있어야 한다. -->
+
+  <!-- 새 접속이 아닌 TCP 패킷(표시에 A나 R). 서버가 PC로 보내는 응답이 여기에 온다. 경보로 남기지 않는다.
+       VPN·AWS에서 내부 서버로 가는 것은 103202가 먼저 받으므로 여기에 오지 않는다 -->
+  <rule id="103203" level="3">
+    <if_sid>103201</if_sid>
+    <regex type="pcre2">,tcp,\d+,[\d.]+,[\d.]+,\d+,\d+,\d*,[A-Z]*[AR]</regex>
+    <options>no_log</options>
+    <description>방화벽: 차단 - 새 접속이 아닌 패킷 $(srcip) → $(dstip)</description>
+    <group>noibat_fw_notnew,</group>
+  </rule>
+
+  <!-- 60초 안에 같은 출발지·목적지·포트에서 또 막힘. 경보로 남기지 않는다 -->
+  <rule id="103251" level="3" frequency="2" timeframe="60">
+    <if_sid>103201</if_sid>
     <if_matched_group>noibat_fw_block</if_matched_group>
     <same_srcip />
     <same_dstip />
+    <same_protocol />
+    <same_dstport />
+    <options>no_log</options>
+    <description>방화벽: 차단 - 같은 포트에서 또 막힘 $(srcip) → $(dstip):$(dstport)</description>
+    <group>noibat_fw_again,</group>
+  </rule>
+
+  <!-- 103202가 60초 안에 같은 포트에서 되풀이됨. level은 103202와 같고 경보로 남는다 -->
+  <rule id="103252" level="5" frequency="2" timeframe="60">
+    <if_sid>103202</if_sid>
+    <if_matched_group>noibat_fw_block</if_matched_group>
+    <same_srcip />
+    <same_dstip />
+    <same_protocol />
+    <same_dstport />
+    <description>방화벽: VPN·AWS에서 내부 서버로 가다 같은 포트에서 또 막힘 - $(srcip) → $(dstip):$(dstport)</description>
+    <group>noibat_fw_again,</group>
+  </rule>
+
+  <!-- 포트 스캔: 한 주소가 한 대상의 서로 다른 포트 10개에서 60초 안에 막힘. 울린 뒤 60초는 다시 울리지 않는다.
+       ping처럼 포트가 없는 줄은 Wazuh가 늘 "다른 포트"로 세므로, 포트가 있는 줄에서만 울리고(dstport)
+       같은 프로토콜끼리만 센다(same_protocol) -->
+  <rule id="103250" level="10" frequency="10" timeframe="60" ignore="60">
+    <if_matched_group>noibat_fw_block</if_matched_group>
+    <dstport type="pcre2">^\d+$</dstport>
+    <same_srcip />
+    <same_dstip />
+    <same_protocol />
     <different_dstport />
     <description>방화벽: 포트 스캔으로 보임 - $(srcip) → $(dstip)</description>
   </rule>
@@ -356,7 +415,7 @@
 <!-- Noibat pfSense 관리 화면 룰
      번호: 10 + 대역(관제 3) + 로그 종류(pfSense 관리 화면 3) + 순번(00 묶음, 01~49 한 줄 판단, 50~99 횟수 판단)
      디코더 noibat_pfsense_decoders.xml이 붙인 칸을 본다: gui_event, gui_change, dstuser, srcip.
-     팀원의 정상 작업에도 뜨는 경보라 엔진에는 넘기지 않는다. level은 제안값이다(테스트 결과를 보고 다시 맞춘다). -->
+     팀원의 정상 작업에도 뜨는 경보라 엔진에는 넘기지 않는다. level은 테스트 결과를 보고 정했다. -->
 <group name="noibat,pfsense_gui,">
 
   <!-- 묶음: 관리 화면 줄 전부. 로그아웃과 시간 만료는 여기서 끝난다 -->
@@ -365,7 +424,7 @@
     <description>Noibat pfSense 관리 화면 기록</description>
   </rule>
 
-  <rule id="103301" level="3">
+  <rule id="103301" level="8">
     <if_sid>103300</if_sid>
     <field name="gui_event">^Successful login$</field>
     <description>pfSense 관리 화면: 로그인 성공 - $(dstuser), 주소 $(srcip)</description>
@@ -379,7 +438,7 @@
     <group>authentication_failed,</group>
   </rule>
 
-  <rule id="103303" level="5">
+  <rule id="103303" level="8">
     <if_sid>103300</if_sid>
     <field name="gui_event">^Configuration Change$</field>
     <description>pfSense 설정 변경: $(dstuser) - $(gui_change)</description>
@@ -399,6 +458,105 @@
     <if_matched_sid>103302</if_matched_sid>
     <same_srcip />
     <description>pfSense 관리 화면: 로그인 실패 반복 - 주소 $(srcip)</description>
+    <group>authentication_failures,</group>
+  </rule>
+
+</group>
+<!-- Noibat 웹 방화벽 룰: 위조된 장바구니·주문 요청(CSRF)
+     번호: 웹 방화벽 룰(1000xx)에 이어서 붙인다.
+     직접 만든 웹 방화벽 규칙 두 개가 error.log에 남긴 줄을 본다. 한 요청은 둘 가운데 하나에만 걸린다.
+       10200: 다른 사이트에서 cart.php로 보낸 POST, 10201: 출처 표시(Origin)가 없는 cart.php POST
+     이 두 규칙은 CRS 점수에 들어가지 않아 949110이 나오지 않으므로 100001, 100002로는 잡히지 않는다.
+     쇼핑몰의 app.log에도 csrf_suspect가 남지만 쓰지 않는다. 웹 방화벽이 막으면 요청이 쇼핑몰 코드에 닿지 않아
+     그 줄이 없고, 막지 않으면 한 요청에 경보가 두 번 나기 때문이다.
+     출발지 주소는 공격자가 아니라 속은 고객의 주소다. 주소를 차단하는 대응에 쓰지 않는다. -->
+<group name="noibat,waf,csrf,">
+
+  <rule id="100004" level="7">
+    <if_sid>30401</if_sid>
+    <match>[id "10200"]|[id "10201"]</match>
+    <description>웹 방화벽: 위조된 것으로 보이는 장바구니·주문 요청(CSRF), 막지 않음 (고객 주소 $(srcip))</description>
+    <group>attack,</group>
+  </rule>
+
+  <rule id="100005" level="7">
+    <if_sid>30411</if_sid>
+    <match>[id "10200"]|[id "10201"]</match>
+    <description>웹 방화벽: 위조된 것으로 보이는 장바구니·주문 요청(CSRF)을 막음 (고객 주소 $(srcip))</description>
+    <group>attack,access_denied,</group>
+  </rule>
+
+</group>
+<!-- Noibat 쇼핑몰의 공개하지 않을 폴더와 민감한 파일 룰
+     번호: 쇼핑몰 접근 로그 룰(1001xx)에 이어서 붙인다.
+     access.log에서 실제로 내준 응답(200, 일부만 받은 206)만 본다. 없는 주소를 두드린 것(404)은 기본 룰 31101이 맡는다.
+     성공한 요청은 기본 룰 31108(단순한 주소) 또는 31100(그 밖)이 되므로 둘 다 부모로 둔다.
+     주소의 ? 앞부분만 본다. 검색어에 같은 글자를 넣은 정상 요청은 걸리지 않는다.
+     한계: 글자를 % 부호로 바꿔 적은 주소는 잡지 못한다.
+     100102의 BLOCKED_DIR은 자리 표시다. 서버에 넣을 때 실제 폴더 이름으로 바꾼다. -->
+<group name="noibat,shop,sensitive_path,">
+
+  <rule id="100102" level="7">
+    <if_sid>31100,31108</if_sid>
+    <url type="pcre2">^/+BLOCKED_DIR/</url>
+    <id>^200|^206</id>
+    <description>쇼핑몰: 공개하지 않을 폴더를 열거나 파일을 받아 감 (주소 $(srcip))</description>
+    <group>attack,</group>
+  </rule>
+
+  <!-- 아래 두 룰은 폴더와 상관없이 본다. 100102보다 level이 높아 먼저 걸린다.
+       쇼핑몰은 /product.php/x.bak 처럼 .php 뒤에 글자를 붙여도 보통 화면을 200으로 준다(실제로 확인). 파일이 아니므로 뺀다.
+       다만 /index.php/../db.sql 처럼 ..이 있으면 실제 파일이 받아지므로(실제로 확인) 빼지 않는다.
+       내용 없이 있는지만 묻는 HEAD 요청도 200이면 걸린다. 파일이 밖에 열려 있다는 뜻이라 그대로 둔다. -->
+  <rule id="100103" level="12">
+    <if_sid>31100,31108</if_sid>
+    <url type="pcre2">(?i)^(?![^?]*\.php/(?![^?]*(?:\.|%2e){2}))[^?]*\.ovpn(?:\?|$)</url>
+    <id>^200|^206</id>
+    <description>쇼핑몰: VPN 설정 파일(.ovpn)을 받아 감 (주소 $(srcip))</description>
+    <group>attack,</group>
+  </rule>
+
+  <!-- 데이터베이스 백업, 백업 파일, 개인 키, 환경 설정 파일. 한계: .sql.gz 처럼 뒤에 다른 확장자가 붙은 것은 잡지 않는다 -->
+  <rule id="100104" level="12">
+    <if_sid>31100,31108</if_sid>
+    <url type="pcre2">(?i)^(?![^?]*\.php/(?![^?]*(?:\.|%2e){2}))[^?]*\.(?:sql|bak|key|pem|env)(?:\?|$)</url>
+    <id>^200|^206</id>
+    <description>쇼핑몰: 민감한 파일(.sql .bak .key .pem .env)을 받아 감 (주소 $(srcip))</description>
+    <group>attack,</group>
+  </rule>
+
+</group>
+<!-- Noibat 쇼핑몰 앱 로그(app.log) 룰: 고객 로그인
+     번호: 10 + 대역(AWS 0) + 로그 종류(쇼핑몰 앱 로그 2) + 순번(00 묶음, 01~49 한 줄 판단, 50~99 횟수 판단)
+     고객 로그인은 실패해도 응답이 200이라 access.log로는 알 수 없다. 쇼핑몰이 JSON으로 쓰는 login_fail 줄을 본다.
+     admin이 true인 줄은 관리자 로그인이라 뺀다. 그쪽은 access.log로 보는 100101, 100150이 맡는다.
+     reason이 invalid_input인 줄은 빈칸이나 너무 긴 입력이라 뺀다(비밀번호를 맞춰 보기 전에 끝난다).
+     시도한 아이디는 경보의 data.target에 있다.
+     횟수와 시간은 관리자 로그인(100150), VPN 로그인(104050)과 같다. level은 테스트 결과를 보고 정했다. -->
+<group name="noibat,shop,">
+
+  <!-- 묶음: 쇼핑몰 앱 로그 전부. level 0이라 경보는 만들지 않음 -->
+  <rule id="100200" level="0">
+    <decoded_as>json</decoded_as>
+    <location>noibat-shop/app.log</location>
+    <description>Noibat 쇼핑몰 앱 로그</description>
+  </rule>
+
+  <!-- 한 번 틀린 것은 고객도 한다. 다른 로그인 한 번 실패 룰(100101, 103302, 104002)과 같은 level 5 -->
+  <rule id="100201" level="5">
+    <if_sid>100200</if_sid>
+    <field name="event">^login_fail$</field>
+    <field name="admin">^false$</field>
+    <field name="reason">^bad_credentials$|^no_such_user$</field>
+    <description>쇼핑몰: 고객 로그인 실패 (주소 $(src_ip))</description>
+    <group>authentication_failed,</group>
+  </rule>
+
+  <!-- 같은 주소의 100201이 120초 안에 5번 -->
+  <rule id="100250" level="10" frequency="5" timeframe="120">
+    <if_matched_sid>100201</if_matched_sid>
+    <same_field>src_ip</same_field>
+    <description>쇼핑몰: 고객 로그인 실패 반복 ($(src_ip))</description>
     <group>authentication_failures,</group>
   </rule>
 
