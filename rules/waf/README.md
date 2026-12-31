@@ -54,17 +54,25 @@ SecRuleUpdateTargetByTag "OWASP_CRS" "!ARGS:password|!ARGS:password_confirmation
 쇼핑몰 웹 서버에서 합니다.
 
 ```bash
-# 1. 지금 설정을 남겨 둔다
-sudo cp -a /etc/modsecurity ~/modsecurity.before
+# 1. 지금 설정을 남겨 둔다. 되돌릴 때 쓰므로 출력된 이름을 적어 둔다
+BACKUP=~/modsecurity.$(date +%Y%m%d-%H%M%S)
+sudo cp -a /etc/modsecurity "$BACKUP" && echo "$BACKUP"
 
 # 2. 10202의 BLOCKED_DIR을 실제 폴더 이름으로 바꾼 뒤 복사한다
 sudo cp noibat-custom.conf noibat-virtualpatch.conf noibat-privacy.conf /etc/modsecurity/
 
-# 3. 문법을 검사한다. 오류가 나오면 적용하지 않는다
+# 3. 문법을 검사한다. 오류가 나오면 4번을 하지 않고 아래처럼 1번의 백업으로 되돌린다
 sudo apache2ctl configtest
 
 # 4. 적용한다
 sudo systemctl reload apache2
+```
+
+3번에서 오류가 나오면 1번에서 남겨 둔 백업으로 되돌립니다. 2번에서 이미 파일을 복사했기 때문에, 그대로 두면 다음에 서버를 다시 시작할 때 Apache가 뜨지 않습니다. 백업을 덮어쓰면 새로 넣은 파일이 남으므로 폴더째 바꿉니다. 터미널을 새로 열었으면 `BACKUP=` 뒤에 1번에서 나온 이름을 넣어 먼저 실행합니다.
+
+```bash
+[ -d "$BACKUP" ] && sudo mv /etc/modsecurity "$BACKUP.failed" \
+  && sudo cp -a "$BACKUP" /etc/modsecurity && sudo apache2ctl configtest
 ```
 
 지금 모드는 `grep '^SecRuleEngine' /etc/modsecurity/modsecurity.conf`로 확인합니다.
