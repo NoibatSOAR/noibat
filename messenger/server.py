@@ -365,6 +365,17 @@ class Messenger:
             raise AppError(user.status, text)
         token = secrets.token_urlsafe(32)
         self.sessions[token] = (user.username, time.time() + SESSION_SECONDS)
+        # 비밀번호를 확인하는 동안 정지됐을 수 있어 계정을 다시 읽는다. 토큰을 먼저 등록해 두면
+        # 다시 읽는 동안 온 정지가 그 토큰을 지우므로, 토큰이 남아 있는지도 본다.
+        try:
+            user = await self.store.get_user(username)
+        except BaseException:
+            self.sessions.pop(token, None)
+            raise
+        if user is None or user.status != "active" or token not in self.sessions:
+            self.sessions.pop(token, None)
+            self.slog.write("login_fail", conn, target=username, reason="disabled")
+            raise AppError("disabled", "이용이 정지된 계정입니다. 관리자에게 문의해 주세요.")
         self.bind(conn, user, token)
         self.slog.write("login_ok", conn, method="password")
         return {"token": token, "user": self.me(user)}
@@ -378,7 +389,8 @@ class Messenger:
             self.slog.write("login_fail", conn, reason="bad_token")
             raise AppError("bad_token", "로그인이 만료되었습니다. 다시 로그인해 주세요.")
         user = await self.store.get_user(entry[0])
-        if user is None or user.status != "active":
+        # 계정을 읽는 동안 정지됐으면 토큰이 이미 지워져 있다
+        if user is None or user.status != "active" or token not in self.sessions:
             self.sessions.pop(token, None)
             raise AppError("bad_token", "로그인이 만료되었습니다. 다시 로그인해 주세요.")
         self.bind(conn, user, token)
