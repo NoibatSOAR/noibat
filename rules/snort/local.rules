@@ -1,0 +1,8 @@
+# 쇼핑몰 웹 서버에서 DB 서버로 가는 SQL 삽입 탐지
+# 주소는 예시 값(10.0.0.10 웹 서버, 10.0.0.70 DB 서버). 서버에 넣을 때 실제 값으로 바꾼다.
+alert tcp 10.0.0.10 any -> 10.0.0.70 3306 ( msg:"NOIBAT SQLi UNION SELECT to DB"; pcre:"/union[\s(]+((all|distinct(row)?)[\s(]+)?select/i"; classtype:web-application-attack; sid:1000010; rev:3; )
+alert tcp 10.0.0.10 any -> 10.0.0.70 3306 ( msg:"NOIBAT SQLi information_schema enum to DB"; content:"information_schema",nocase; classtype:web-application-attack; sid:1000011; rev:1; )
+alert tcp 10.0.0.10 any -> 10.0.0.70 3306 ( msg:"NOIBAT SQLi boolean or time-based probe to DB"; pcre:"/(\b(?:and|or)\b\s+(?:not\s+)?\(?\d+\s*[=<>!]+\s*\d+|\bid\s*=\s*\d+\s*[-+]\s*\d+|\b(?:sleep|benchmark)\s*\(|\b(?:ord\s*\(\s*mid|ascii\s*\(\s*(?:substr|substring|mid)|elt|make_set)\s*\()/i"; classtype:web-application-attack; sid:1000012; rev:2; )
+alert tcp 10.0.0.10 any -> 10.0.0.70 3306 ( msg:"NOIBAT SQLi abnormal ORDER BY value to DB"; content:"o.user_id = ? ORDER BY ",nocase; pcre:"/o\.user_id = \? ORDER BY (?!\s*[\w.]+(\s+(asc|desc))?\s*, i\.id(?![\x09-\x0d\x20-\x7e]))/i"; classtype:web-application-attack; sid:1000014; rev:2; )
+alert tcp 10.0.0.10 any -> 10.0.0.70 3306 ( msg:"NOIBAT SQLi subquery or error-based extraction to DB"; pcre:"/\(\s*select\b|\b(extractvalue|updatexml)\s*\(/i"; classtype:web-application-attack; sid:1000015; rev:1; )
+alert tcp 10.0.0.10 any -> 10.0.0.70 3306 ( msg:"NOIBAT SQLi comment obfuscation to DB"; content:"select",nocase; pcre:"/[\x20-\x7e\t\r\n]{5}\/\*|\b(union|all|distinct|select|and|or|not|from|where|by|like)[\s(]*(\x23|--)[^\n]*\n/i"; classtype:web-application-attack; sid:1000013; rev:2; )
