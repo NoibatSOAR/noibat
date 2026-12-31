@@ -5,7 +5,7 @@
 Noibat은 격리된 교육용 실습망에서 보안 사건을 탐지하고 대응하는 팀 프로젝트입니다.
 일부 코드는 테스트를 위해 일부러 취약하게 만듭니다.
 
-팀 조직의 공개 저장소 하나에서 함께 개발합니다.
+팀 조직의 공개 저장소에서 함께 개발합니다. 대응 엔진 코드만 별도 저장소인 [soar-engine](https://github.com/NoibatSOAR/soar-engine)에 있습니다.
 작업마다 브랜치를 하나 만들고 Pull Request(PR)를 하나 엽니다. 검사를 거쳐 `main`에 Squash로 합칩니다.
 각자 자기 PC에서 실행한 AI에 Git 작업을 맡길 수 있습니다. AI가 따르는 규칙은 [AGENTS.md](AGENTS.md)에 있습니다.
 
@@ -13,7 +13,7 @@ Noibat은 격리된 교육용 실습망에서 보안 사건을 탐지하고 대�
 
 | 폴더 | 들어가는 것 |
 | --- | --- |
-| `engine/` | 대응 엔진 |
+| `engine/` | 대응 엔진 안내. 코드는 [soar-engine](https://github.com/NoibatSOAR/soar-engine) 저장소에 있음 |
 | `web/` | 실습용 웹 서비스 |
 | `messenger/` | 메신저 |
 | `rules/` | 탐지 룰 |
@@ -110,15 +110,15 @@ Squash 병합이라 PR 제목이 `main`의 커밋 메시지로 남습니다. 제
 ```sh
 git status --short --branch
 git fetch origin
-git switch --no-track -c engine/report origin/main
+git switch --no-track -c web/login-page origin/main
 
 # 수정을 마친 뒤 이번 작업 파일만 담습니다.
-git add -- engine/report.py
+git add -- web/public/login.php
 git diff --cached --stat
 git diff --cached
 
-git commit -m "engine: 사건 보고서 생성 기능 추가"
-git push -u origin engine/report
+git commit -m "web: 로그인 화면 안내 문구 수정"
+git push -u origin web/login-page
 gh pr create --base main
 ```
 
